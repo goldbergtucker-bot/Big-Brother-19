@@ -4059,7 +4059,7 @@
       const hoh=evs.find(e=>e.type==='hoh');
       const noms=evs.find(e=>e.type==='nominations');
       const picked=evs.find(e=>e.type==='pov-players');
-      const pov=evs.find(e=>e.type==='veto');
+      const pov=evs.find(e=>e.type==='pov');
       const veto=evs.find(e=>e.type==='veto-ceremony');
       const W=buildWeek(s,week,evs,original);W.used={};W.dayUsed={};
       const rec=(day,anchor)=>dailyRecord(s,W,U,wants,week,day,anchor);

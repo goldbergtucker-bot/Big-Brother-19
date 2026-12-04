@@ -725,7 +725,7 @@
     ['B','It\'s true. We should do something nice for {X}. // I feel like {X} doesn\'t hear that enough.'],
     ['A','Let\'s make something for dinner. // We should tell {X} that. Today.']
   ]);
-  S('petty-argument','drama','tense',['Kitchen','Living Room','Backyard — Patio'],{fx:{tense:1.4},makes:{type:'argument',label:'what happened between us earlier'},when:c=>c.minute>=T(10)},[
+  S('petty-argument','drama','tense',['Kitchen','Living Room','Backyard — Patio'],{fx:{tense:1.4},makes:{type:'argument',label:'what happened between them earlier'},when:c=>c.minute>=T(10)},[
     ['A','Can we talk? Because I\'m getting a weird vibe from you lately. // I need to clear the air with you.'],
     ['B','What vibe? I\'m the same as I\'ve always been. // Go ahead. I\'m listening, but I\'m not going to be attacked.'],
     ['A','You\'ve been short with me and I don\'t know why. // You blew me off yesterday and then acted like nothing happened.'],
@@ -736,7 +736,7 @@
     ['B','I\'m not saying that. I\'m saying I need space. // Neither do I. I just need you to stop acting like I\'m the problem.'],
     ['A','Fine. Space. But we\'re not done talking about this. // Okay. I\'m going to go cool off.']
   ]);
-  S('confront-trust','drama','tense',['Living Room','Backyard — Patio','Kitchen'],{fx:{tense:1.2},makes:{type:'rumor',label:'what you said about me'},when:c=>c.week>=2},[
+  S('confront-trust','drama','tense',['Living Room','Backyard — Patio','Kitchen'],{fx:{tense:1.2},makes:{type:'rumor',label:'the rumor going around'},when:c=>c.week>=2},[
     ['A','I heard something and I want to hear it from you. // Somebody told me you said something about me.'],
     ['B','Heard what? From who? // I haven\'t said anything. Who told you?'],
     ['A','It doesn\'t matter who. Did you say it or not? // I\'m not telling. But it sounded exactly like you.'],
@@ -1791,7 +1791,7 @@
     ['C','Fine. I\'m in. But I want it said that I think this is risky. // Fine. But if it blows up in my face, I\'m blaming you.'],
     ['B','Noted. We\'re agreed. Let\'s go before somebody sees us. // Okay. Scatter. Act normal.']
   ]);
-  S('loyalty-or-move','strategy','alliance',['Bedroom','Bathroom','Storage Room','Backyard — Patio'],{size:[3,5],x:'disliked',fx:{who:'AB',warm:.2},makes:{type:'suspicion',label:'whether {X} is really with us',x:'X'},when:c=>c.count>=6},[
+  S('loyalty-or-move','strategy','alliance',['Bedroom','Bathroom','Storage Room','Backyard — Patio'],{size:[3,5],x:'disliked',fx:{who:'AB',warm:.2},makes:{type:'suspicion',label:'whether {X} is really with the group',x:'X'},when:c=>c.count>=6},[
     ['A','Can I say something that\'s going to make everybody uncomfortable? // Be honest with me, all of you. Do we trust {X}?'],
     ['B','Depends what you mean. Do I like {X}? Yes. Do I trust {X}? I\'d say it\'s fifty-fifty. // Where is this coming from?'],
     ['A','I keep seeing {X} whispering with people outside of this group. And when I ask, I get a really smooth answer. // I don\'t know. I\'ve got a feeling. And I\'ve been right before.'],
@@ -1866,7 +1866,7 @@
     ['*','Yeah, give it time. // I\'m just glad it\'s not me on the block. // I\'m staying out of it.'],
     ['B','Ha! You say that now. // Famous last words.']
   ]);
-  S('info-trade','strategy','neutral',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{x:'disliked',fx:{warm:.5},makes:{type:'rumor',a:'A',b:'B',label:'what {X} told us about each other',x:'X'},when:c=>c.week>=2},[
+  S('info-trade','strategy','neutral',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{x:'disliked',fx:{warm:.5},makes:{type:'rumor',a:'A',b:'B',label:'what {X} has been telling each of them',x:'X'},when:c=>c.week>=2},[
     ['A','I think we should compare notes. I\'ve been hearing stuff and I want to know if it matches. // Can we just be honest with each other for five minutes? I\'ll go first.'],
     ['B','Okay. I\'m listening. // Go. I\'ve been waiting for someone to say this.'],
     ['A','{X} told me you were thinking of putting me up. // I heard from {X} that you don\'t trust me.'],
@@ -1880,7 +1880,7 @@
     ['A','I like that. I\'m glad we talked. // That\'s the smartest thing we\'ve done all week.'],
     ['B','Me too. Honestly, I feel better about you now. // Same. And I\'m going to be a lot more careful with {X}.']
   ]);
-  S('manipulation-pitch','strategy','any',['Bedroom','Backyard — Patio','Kitchen','Backyard — Hammock'],{fx:{warm:.3},makes:{type:'suspicion',a:'B',b:'A',label:'the way {A} was talking to me'},when:c=>c.week>=2&&c.count>=6},[
+  S('manipulation-pitch','strategy','any',['Bedroom','Backyard — Patio','Kitchen','Backyard — Hammock'],{fx:{warm:.3},makes:{type:'suspicion',a:'B',b:'A',label:'the way {A} has been talking to people'},when:c=>c.week>=2&&c.count>=6},[
     ['A','Can I tell you something? I\'ve been thinking about you a lot this week. // I\'m going to be real with you. You\'re one of the only people I trust in here.'],
     ['B','Okay. That\'s nice. What\'s the catch? // Aw. Thank you. What\'s up?'],
     ['A','No catch. I just don\'t want you to get blindsided, and I\'ve been hearing things. // I just think you deserve the truth. Some people aren\'t as loyal to you as you think.'],
@@ -2009,7 +2009,7 @@
     ['B','Fine. But I want you to know I\'m going to fight for my spot. // That\'s fine. But don\'t expect me to smile at you tomorrow.'],
     ['A','I wouldn\'t expect you to. // Fair enough. Do what you have to do.']
   ]);
-  S('rumor-confront','drama','any',['Living Room','Backyard — Patio','Kitchen','Bedroom'],{x:'disliked',fx:{tense:1.4},makes:{type:'rumor',label:'what {X} told me you said',x:'X'},when:c=>c.week>=2},[
+  S('rumor-confront','drama','any',['Living Room','Backyard — Patio','Kitchen','Bedroom'],{x:'disliked',fx:{tense:1.4},makes:{type:'rumor',label:'what {X} has been telling people',x:'X'},when:c=>c.week>=2},[
     ['A','I need to ask you something and I need you to be straight with me. // We need to talk. Somebody said something and it\'s been eating at me all day.'],
     ['B','Okay. Go ahead. // That sounds ominous. What\'s going on?'],
     ['A','{X} told me you said I\'m the one people should be worried about. // I heard you\'ve been telling people I\'m playing everybody.'],
@@ -2023,7 +2023,7 @@
     ['A','I\'m not ready for that. I need to think. // That\'s a good idea. But not right now. I\'m too angry.'],
     ['B','Take your time. But please don\'t shut me out. // Okay. I\'m here when you\'re ready.']
   ]);
-  S('behind-the-back','drama','any',['Kitchen','Living Room','Bedroom'],{x:'disliked',fx:{tense:1.5},makes:{type:'argument',label:'what you said when I wasn\'t around'},when:c=>c.week>=2},[
+  S('behind-the-back','drama','any',['Kitchen','Living Room','Bedroom'],{x:'disliked',fx:{tense:1.5},makes:{type:'argument',label:'what was said behind someone\'s back'},when:c=>c.week>=2},[
     ['A','Can I ask what you said about me to {X} yesterday? // I need to know why you were talking about me.'],
     ['B','What are you talking about? // I don\'t know what you mean.'],
     ['A','{X} told me everything. You said I\'m too much. That I\'m exhausting. // I know what you said. You called me a liability.'],
@@ -3057,13 +3057,13 @@
   const TAIL_LEAD=['Later in the conversation, ','Before they part, ','As the talk wanders, ','Eventually the subject changes, and ','Then, ','Afterward, '];
   const AUD_LINES=[['{aud} wander over and join in before the group breaks up.','{aud} wanders over and joins in before it breaks up.'],['{aud} drift in partway through and add their own two cents.','{aud} drifts in partway through and adds an opinion.'],['{aud} are within earshot for most of it and chime in now and then.','{aud} is within earshot for most of it and chimes in now and then.'],['The conversation widens when {aud} sit down and weigh in.','The conversation widens when {aud} sits down and weighs in.'],['{aud} get pulled into the talk before it ends.','{aud} gets pulled into the talk before it ends.'],['{aud} join in toward the end and push the conversation in a different direction.','{aud} joins in toward the end and pushes the conversation in a different direction.']];
   // Real conversations rarely stay at exactly two people: bystanders who get along with both are drawn in.
-  const WIDEN={strategy:.8,gossip:.75,drama:.5,social:.75,fun:.75,react:.75,personal:.3,emotional:.22,alliance:0,flirt:0,cam:0};
+  const WIDEN={strategy:.3,gossip:.28,drama:.22,social:.3,fun:.3,react:.28,personal:.1,emotional:.08,alliance:0,flirt:0,cam:0};
   function widen(c,hit){
     const {sc,P}=hit;
     if(sc.hlOnly||sc.noAudience||sc.pair==='solo'||P.C||!P.B||(P.list&&P.list.length!==2))return;
     if((hit.r.chainedInfo||[]).length)return;
     if(!chance(WIDEN[sc.kind]||0))return;
-    const n=wpick([1,2,3,4],k=>[.4,.33,.19,.08][k-1]);
+    const n=wpick([1,2],k=>[.75,.25][k-1]);
     const more=audienceFor(c,P,sc,n,c._U);
     if(more.length)hit.P.list=[P.A,P.B,...more];
   }
@@ -3146,7 +3146,7 @@
   ]);
   H('pool-group',[
     ['{names} spend the afternoon {loc}, with the group sunbathing, splashing around and teasing each other.','A big group of {countw} — {names} — takes over {place} for a long stretch of swimming and sunbathing.'],
-    ['{A} organizes a cannonball contest and {B} declares {B.him} the judge, with the loudest cheers going to whoever lands the biggest splash.','They talk about everything but the game for a while, mostly what they would be doing back home right now.']
+    ['{A} organizes a cannonball contest and {B} declares {A.him} the judge, with the loudest cheers going to whoever lands the biggest splash.','They talk about everything but the game for a while, mostly what they would be doing back home right now.']
   ]);
   H('group-dinner',[
     ['{names} eat dinner together {loc}, with {A} dishing out plates and everyone pitching in with the cleanup.','The whole group of {countw} sits down {loc} for dinner, with {A} in charge of a not-so-fancy pot of {food}.'],
@@ -3910,8 +3910,8 @@
   const kindOut=sc=>sc.kind==='cam'?'cam-talk':sc.kind;
   const CAP3=['campaign-vote','nominee-asks-pov','pov-cam','vote-count','vote-intent','campaign-early','alliance-meet','nominee-reacts','hoh-explains'];
   // How many people are in a feed entry: a real mix of private talks, small groups and whole-house moments.
-  const SIZE_CLASSES=[[2,.06,2,2],[3,.24,3,4],[5,.36,5,7],[8,.34,8,13]];
-  const PAIR_FIXED_SHARE_GROUP=.65;
+  const SIZE_CLASSES=[[2,.45,2,2],[3,.46,3,4],[5,.07,5,7],[8,.02,8,13]];
+  const PAIR_FIXED_SHARE_GROUP=.3;
   const overlaps=(sc,cls)=>{const [a,b]=sizeOf(sc);return a<=cls[3]&&b>=cls[2];};
   function drawClass(c,noPair){const ok=SIZE_CLASSES.filter(k=>k[2]<=c.count&&!(noPair&&k[2]<3));return wpick(ok,k=>k[1]);}
 

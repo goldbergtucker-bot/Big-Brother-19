@@ -95,6 +95,10 @@
         }
       },
 
+      settings: { mode: "sim", seed: "", influence: true },
+      storySetup: { deals: [] },
+      story: null,
+
       phase: "setup",
       week: 0,
       day: 0,

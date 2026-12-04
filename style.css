@@ -913,3 +913,6 @@ input[type="submit"] {
 .story-tab ul{margin:0;padding-left:18px}
 .story-tab li{margin:3px 0}
 .story-tab .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.75rem;border:1px solid rgba(255,255,255,.25);margin-left:6px}
+.story-chapter{margin:14px 0;padding:12px 14px;border-left:3px solid #f5c542;background:rgba(255,255,255,.03);border-radius:0 10px 10px 0}
+.story-chapter h3{margin:0 0 6px}
+.story-chapter p{margin:0;line-height:1.55}

@@ -40,6 +40,7 @@
     v += (n(r.respect)-50)*0.16;
     if(r.type === "Showmance" || r.type === "Bromance" || r.type === "Best Friends") v += 8;
     if(r.type === "Rivalry" || r.type === "Frenemies") v -= 8;
+    if(window.StoryLedger) v += window.StoryLedger.bias(state, aId, bId);
     return v;
   }
 

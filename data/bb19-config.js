@@ -7,15 +7,21 @@ window.BB19_CONFIG = Object.freeze({
   ratingKeys: ["general","physical","mental","social","strategic"],
   relationshipKeys: ["friendship","trust","loyalty","rivalry","respect","attraction"],
   juryThresholdPlacement: 11,
-  doubleEvictionWeeks: [10], // Week 7 is an additional double eviction only if the Halting Hex is used.
+  doubleEvictionWeeks: [7,10,11], // Per the BB19 article: double evictions in Weeks 7, 10 and 11. Week 11 is only reached as a double when the Halting Hex cancelled an earlier eviction; otherwise the Final 3 is reached after Week 11's single eviction.
   denOfTemptation: {
     weeks: [1,2,3],
     temptations: [
-      {id:"pendant", name:"Pendant of Protection", description:"Immunity from the next three evictions. Accepting it curses another Houseguest, who must volunteer as a third nominee during one of the next three weeks."},
+      {id:"pendant", name:"Pendant of Protection", description:"Immunity from the next three evictions. Accepting it curses another Houseguest, who must volunteer as a third nominee within the next three weeks."},
       {id:"ring", name:"Ring of Replacement", description:"The holder may replace one of the three randomly selected Veto players with themselves. Three other Houseguests are forced to wear Ve-Toad costumes for the rest of the week."},
-      {id:"hex", name:"Halting Hex", description:"The holder can stop one of the next four evictions. Accepting it unleashes the Temptation Competition for Weeks 5–7."}
+      {id:"hex", name:"Halting Hex", description:"The holder can stop any one of the next four live evictions. Accepting it starts the Temptation Competitions."}
     ]
   },
+  hex:{liveEvictions:4},
+  pendant:{evictions:3,selfNominationWeeks:3},
+  swap:{description:"The 17th Houseguest enters via the Garden of Temptation and swaps places with one of the original sixteen, who is evicted that night."},
+  haveNot:{startWeek:2,description:"Each week the HOH competition loser group is replaced by a house vote of Have-Nots; Have-Nots eat slop and sleep in the Have-Not room. Have-Not Escape and Extension apply.",count:4},
+  goldenItems:{startWeek:3,items:["Golden Apple","Golden Star","Golden Chalet"],description:"Golden items are flavour rewards found by Houseguests; they carry story weight only."},
+  noNapping:{startWeek:1,description:"Houseguests may not sleep during curfew hours; violations earn a warning (story and irritation only)."},
   firstTemptation: {
     name:"Garden of Temptation — $25,000",
     guaranteedTaken:true,
@@ -90,8 +96,10 @@ window.BB19_CONFIG = Object.freeze({
     "Temptation Competition runs Weeks 5-7",
     "Battle Back occurs after the fourth eviction",
     "Tree of Temptation runs Weeks 8-10",
-    "Week 7 has a conditional Double Eviction if the Halting Hex is activated by its Week 6 expiration",
-    "If the Halting Hex is not used, Week 7 is a regular week and Week 10 is the only Double Eviction",
+    "Double Evictions are scheduled for Weeks 7, 10 and 11; the season always ends at Final 3, so Week 11 is a double only when the Halting Hex delayed the game",
+    "Halting Hex stops any one of the next four live evictions; each half of a double eviction counts",
+    "Pendant of Protection gives immunity for three evictions plus a forced self-nomination within three weeks",
+    "Have-Not system, Golden items and No Napping are story mechanics",
     "Nine-person jury: 3rd through 11th place",
     "Final HOH uses Parts 1-3"
   ]

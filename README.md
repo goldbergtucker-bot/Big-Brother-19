@@ -1,4 +1,4 @@
-[README.md](https://github.com/user-attachments/files/35851879/README.md)
+[README.md](https://github.com/user-attachments/files/35884603/README.md)
 # Big-Brother-19
 Simulator for Big Brother 19 (US)
 
@@ -8,7 +8,8 @@ Simulator for Big Brother 19 (US)
 
 **Story Mode** adds:
 - a story ledger (`engine/story-ledger.js`): facts, grudges/bonds/debts (threads) and deals,
-- an offline narrator (`engine/narrator.js`) that weaves continuity into the daily live feeds,
+- an offline narrator (`engine/narrator.js`) that follows each week's real HOH, nominations, veto, replacement and votes and writes private 2-3 person scenes into the daily live feeds (veto/backdoor talk only before the ceremony, replacement talk only if there really was one, nobody who has left the house appears),
+- a "Story" tab written as chapters that only tell what you have revealed so far (no spoilers),
 - optional, capped story influence on decisions ("Let the story influence outcomes"). The nudge is clamped to ±8 score points and only uses things the decider could know (secret deals affect only the two people in them),
 - starting deals, alliance strength/secret flags and per-pair shared-history notes in setup.
 

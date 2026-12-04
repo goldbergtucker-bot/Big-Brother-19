@@ -35,7 +35,7 @@
     if(e.type==='veto-ceremony'){d.vetoUsed=!!e.vetoUsed;d.savedId=e.savedId||null;d.replacementId=e.replacementId||null;d.finalNomineeIds=[...s.nominees];}
     return d;
   }
-  function log(s,e){const r={id:s.history.length+1,...e};r.snapshot=snapshot(s);r.data=eventData(s,r);s.history.push(r);}
+  function log(s,e){const r={id:s.history.length+1,...e};r.snapshot=snapshot(s);r.data=eventData(s,r);s.history.push(r);if(s.story&&window.StoryLedger)window.StoryLedger.observe(s,r);}
   function ensureState(s){s.targetHistory=s.targetHistory||[];s.powers=s.powers||[];s.temptations=s.temptations||[];s.jury=s.jury||[];s.evicted=s.evicted||[];s.nominees=s.nominees||[];s.povPlayers=s.povPlayers||[];s.vetoWinners=s.vetoWinners||[];s.evictionVotes=s.evictionVotes||[];s.alliances=s.alliances||[];s.finalExitOrder=s.finalExitOrder||[];}
   function resetFlags(s){s.houseguests.forEach(h=>{h.safe=false;h.nominated=false;h.thirdNominee=false;h.temtpNominee=false;});}
   function chooseFirstTemptation(s){
@@ -165,7 +165,7 @@
       } else {
         // BB19 Week 3: the Halting Hex unlocks the Temptation Competition
         // for Weeks 5, 6 and 7. It does not create another curse.
-        power={type:'halting-hex',ownerId:chosen.id,wonWeek:week,expiresWeek:week+3,used:false};
+        power={type:'halting-hex',ownerId:chosen.id,wonWeek:week,evictionsLeft:(window.BB19_CONFIG.hex?.liveEvictions||4),expiresWeek:week+3,used:false};
         s.temptationCompetitionUnlocked=true;
       }
       s.powers.push(power);
@@ -453,7 +453,7 @@
     if(eliminateOwner){const removed=shuffle(voters).slice(0,Math.min(2,voters.length));voters=voters.filter(v=>!removed.some(o=>o.id===v.id));eliminateOwner.eliminateTwoVotes=false;log(s,{week,phase:'temptation',type:'tree-vote-power',winnerId:eliminateOwner.id,title:'Tree of Temptation — Two Votes Eliminated',lines:[`${displayName(eliminateOwner)}'s power removes two eviction votes from the ceremony.`]});}
     const votes=[];const counts={};noms.forEach(n=>counts[n.id]=0);
     voters.forEach(v=>{
-      const scored=noms.map(n=>{const r=rel(s,v,n);let score=bond(s,v,n)+Number(r.friendship||50)*.10+Number(r.trust||50)*.08+Number(r.loyalty||50)*.06-Number(r.rivalry||0)*.22;if(n.id===s.intendedTarget)score-=24;if(n.id===s.backdoorTargetId)score-=32;if(ally(s,v,n))score+=14;score+=Math.random()*22-11;return {n,score};}).sort((a,b)=>a.score-b.score);
+      const scored=noms.map(n=>{const r=rel(s,v,n);let score=bond(s,v,n)+Number(r.friendship||50)*.10+Number(r.trust||50)*.08+Number(r.loyalty||50)*.06-Number(r.rivalry||0)*.22;if(n.id===s.intendedTarget)score-=24;if(n.id===s.backdoorTargetId)score-=32;if(ally(s,v,n))score+=14;if(window.StoryLedger)score+=window.StoryLedger.bias(s,v.id,n.id);score+=Math.random()*22-11;return {n,score};}).sort((a,b)=>a.score-b.score);
       const target=scored[0].n.id;counts[target]++;votes.push({voterId:v.id,targetId:target});
     });
     log(s,{week,phase:cycle>1?"double-eviction":(cycle===0?"premiere":"standard"),type:"eviction-voting",
@@ -564,21 +564,54 @@
     return {walker,replacement};
   }
 
+  // ---- BB19 house-rule mechanics (story-weight only; they never alter eviction math) ----
+  function runHouseRules(s,week,cycle){
+    const cfg=window.BB19_CONFIG;if(cycle>1)return;
+    const hoh=hg(s,s.currentHOH);
+    if(week>=cfg.haveNot.startWeek){
+      const pool=living(s).filter(h=>h.id!==hoh?.id);
+      const n=Math.min(cfg.haveNot.count,pool.length);
+      const chosen=shuffle(pool).slice(0,n);
+      s.haveNots=chosen.map(h=>h.id);
+      s.haveNotHistory=s.haveNotHistory||[];s.haveNotHistory.push({week,ids:s.haveNots.slice()});
+      log(s,{week,phase:'standard',type:'have-nots',participants:s.haveNots.slice(),haveNotIds:s.haveNots.slice(),title:'Have-Nots Named',lines:[`${chosen.map(displayName).join(', ')} are the Have-Nots this week and will eat slop.`]});
+    }else s.haveNots=[];
+    if(week>=cfg.goldenItems.startWeek&&Math.random()<0.5){
+      const finder=shuffle(living(s))[0];const item=cfg.goldenItems.items[Math.floor(Math.random()*cfg.goldenItems.items.length)];
+      s.goldenFinds=s.goldenFinds||[];s.goldenFinds.push({week,id:finder.id,item});
+      log(s,{week,phase:'standard',type:'golden-item',winnerId:finder.id,participants:[finder.id],item,title:`${item} Found`,lines:[`${displayName(finder)} finds the ${item}.`]});
+    }
+    if(Math.random()<0.4){
+      const sleeper=shuffle(living(s))[0];
+      s.napWarnings=s.napWarnings||[];s.napWarnings.push({week,id:sleeper.id});
+      log(s,{week,phase:'standard',type:'no-napping',participants:[sleeper.id],winnerId:sleeper.id,title:'No Napping Warning',lines:[`${displayName(sleeper)} is warned for sleeping during curfew hours.`]});
+    }
+  }
+  function haveNotEscape(s,week,winner){
+    if(!winner||!(s.haveNots||[]).includes(winner.id))return;
+    s.haveNots=s.haveNots.filter(id=>id!==winner.id);
+    log(s,{week,phase:'standard',type:'have-not-escape',winnerId:winner.id,participants:[winner.id],title:'Have-Not Escape',lines:[`${displayName(winner)} wins the Power of Veto and escapes the Have-Not room.`]});
+  }
+  function runSwap(s,evicted){
+    const entrant=hg(s,'hg-17');if(!entrant||!evicted)return;
+    evicted.swappedOut=true;
+    log(s,{week:1,phase:'premiere',type:'swap',winnerId:entrant.id,evictedId:evicted.id,participants:[entrant.id,evicted.id],title:'The Swap',lines:[`${displayName(entrant)} takes the place of ${displayName(evicted)} through the Swap, and ${displayName(evicted)} leaves the house.`]});
+  }
+
   function runCycle(s,week,cycle=1){
     s.week=week;s.phase=cycle>1?'double-eviction':'in-season';resetFlags(s);
     let hoh;
     const prev=hg(s,s.currentHOH);
     let pool=living(s).filter(h=>h.id!==prev?.id&&!h.noNextHOH);
-    let competitionWeek=week;
-    let competitionType=cycle>1?'hoh-de':'hoh';
-    if(s.haltingHexUsed){
-      if(week===7&&cycle===2)competitionWeek=8;
-      else if(week>=8&&week<=9&&cycle===1)competitionWeek=week+1;
-      else if(week===10&&cycle===1)competitionType='hoh-de';
-      else if(week===10&&cycle===2){competitionWeek=11;competitionType='hoh';}
-    }
+    // Competition cursor: regular comps are consumed in order (weeks 1-13); only the
+    // Week 10 second half uses the dedicated Double Eviction comps.
+    const deComp=cycle>1&&week===10;
+    let competitionWeek=deComp?10:Math.min(13,s.compCursor||week);
+    if(!deComp)s.compCursor=(s.compCursor||week)+1;
+    let competitionType=deComp?'hoh-de':'hoh';
     const comp=C().runCompetition(pool,{week:competitionWeek,type:competitionType});hoh=comp.winner;s.currentHOH=hoh.id;s.originalHOH=hoh.id;hoh.noNextHOH=false;
     log(s,{week,phase:cycle>1?'double-eviction':'standard',type:cycle>1?'hoh-de':'hoh',winnerId:hoh.id,participants:pool.map(p=>p.id),competition:comp,title:`Head of Household — ${comp.label}`,lines:[`${displayName(hoh)} wins HOH.`]});
+    runHouseRules(s,week,cycle);
     if(week<=3)runDenOfTemptation(s,week);
     if(week>=8&&week<=10)treeOfTemptation(s,week);
     // BB19 Weeks 5–7: the Temptation Competition is held BEFORE the nomination ceremony.
@@ -603,17 +636,16 @@
     }
     // Keep the Temptation nominee as the third nominee after the HOH's two nominations.
     const povPlayers=selectPOVPlayers(s,week);
-    let povCompetitionType=cycle>1?'pov-de':'pov';
-    if(s.haltingHexUsed&&week===10&&cycle===1)povCompetitionType='pov-de';
-    if(s.haltingHexUsed&&week===10&&cycle===2){competitionWeek=11;povCompetitionType='pov';}
+    const povCompetitionType=deComp?'pov-de':'pov';
     const vetoComp=C().runCompetition(povPlayers,{week:competitionWeek,type:povCompetitionType});
     const veto={winner:vetoComp.winner,comp:vetoComp};
     s.vetoWinners=[veto.winner.id];
     log(s,{week,phase:'standard',type:'pov',winnerId:veto.winner.id,participants:povPlayers.map(h=>h.id),competition:vetoComp,title:`Power of Veto — ${vetoComp.label}`,lines:[`${displayName(veto.winner)} wins the Power of Veto.`]});
+    haveNotEscape(s,week,veto.winner);
     applyVeto(s,week,veto.winner);
     // Halting Hex is mandatory when its holder is nominated. It may also be
     // spent to save a genuinely close ally; weaker relationships do not trigger it.
-    const hex=s.powers.find(p=>p.type==='halting-hex'&&!p.used&&p.ownerId&&p.expiresWeek>=week);
+    const hex=s.powers.find(p=>p.type==='halting-hex'&&!p.used&&p.ownerId&&p.evictionsLeft>0);
     const hexHolder=hex?hg(s,hex.ownerId):null;
     const hexNominees=hex?s.nominees.map(id=>hg(s,id)).filter(Boolean):[];
     const holderOnBlock=!!hexHolder&&hexNominees.some(n=>n.id===hexHolder.id);
@@ -658,9 +690,11 @@
       s.intendedTarget=null;
       return;
     }
-    const ev=eviction(s,week,cycle);if(ev?.bounty){ }
+    const ev=eviction(s,week,cycle);
+    s.powers.forEach(p=>{if(p.type==='halting-hex'&&!p.used&&p.evictionsLeft>0)p.evictionsLeft--;});
+    s.liveEvictionCount=(s.liveEvictionCount||0)+1;
     if(s.evicted.length===4&&!s.battleBackPlayed){s.battleBackPlayed=true;battleBack(s);}
-    if(((week===7&&cycle===1&&s.haltingHexUsed)||(week===10&&cycle===1))&&living(s).length>3)runCycle(s,week,2);
+    if((window.BB19_CONFIG.doubleEvictionWeeks||[]).includes(week)&&cycle===1&&living(s).length>3)runCycle(s,week,2);
   }
   function runPremiere(s){
     s.week=1;s.phase="premiere";resetFlags(s);
@@ -668,7 +702,8 @@
     runFriendshipBracelets(s);
     runHitTheRoad(s);
     // The opening three-nominee eviction occurs before the first regular HOH.
-    eviction(s,1,0);
+    const opening=eviction(s,1,0);
+    runSwap(s,opening);
 
     // The regular Week 1 cycle now begins with the first HOH. This mirrors the
     // real BB19 chronology while allowing the custom slot-17 entrant to vote.
@@ -696,9 +731,23 @@
     const afpCandidates=s.houseguests.slice();const scores=afpCandidates.map(h=>({id:h.id,score:(h.ratings?.social||50)*.45+(h.ratings?.general||50)*.2+Math.random()*15})).sort((a,b)=>b.score-a.score);const afpId=scores[0]?.id||winnerId;
     s.finale={winnerId,runnerUpId:runnerId,thirdPlaceId:third.id,finalHohId:finalHoh.id,votes:tally,jurySize:jurors.length,prize:750000,runnerUpPrize:75000,americasFavoritePrize:50000,americasFavoriteId:afpId};s.phase='complete';log(s,{week:'Final',phase:'finale',type:'winner',winnerId,runnerUpId:runnerId,thirdPlaceId:third.id,finalistIds:[winnerId,runnerId],afpId,title:`${displayName(hg(s,winnerId))} Wins Big Brother!`,lines:[`By a vote of ${tally[winnerId]}-${tally[runnerId]}, ${displayName(hg(s,winnerId))} wins Big Brother.`,`${displayName(hg(s,runnerId))} finishes as the Runner-Up.`,`America's Favorite Player: ${displayName(hg(s,afpId))}.`]});
   }
-  function simulateSeason(s,config){
-    ensureState(s);s.history=[];s.jury=[];s.evicted=[];s.nominees=[];s.povPlayers=[];s.vetoWinners=[];s.currentHOH=null;s.originalHOH=null;s.finale=null;s.backdoorPlanActive=false;s.backdoorTargetId=null;s.backdoorPlanCount=0;s.intendedTarget=null;s.targetHistory=[];s.powers=[];s.temptations=[];s.firstTemptation=null;s.treeOfTemptation=null;s.battleBack=null;s.battleBackPlayed=false;s.normalEvictionCount=0;s.finalExitOrder=[];s.temptationCompetitionUnlocked=false;s.haltingHexUsed=false;s.houseguests.forEach(h=>{h.active=h.slot!==17;h.safe=false;h.nominated=false;h.juryMember=false;h.evicted=false;h.selfEvicted=false;h.thirdNominee=false;h.temtpNominee=false;h.friendshipBracelet=false;h.placement=null;h.mustThrowFirstHOH=false;h.denUsed=false;h.treeUsed=false;h.pendantUntil=0;h.nominationCurseUntil=0;h.usedNominationCurse=false;h.noNextHOH=false;h.bounty=0;h.eliminateTwoVotes=false;});
-    runPremiere(s);let week=2,guard=0;while(living(s).length>3&&week<=18&&guard<24){runCycle(s,week,1);week++;guard++;}runFinale(s);if(window.LiveFeeds?.addToSeason)window.LiveFeeds.addToSeason(s);return s;
+  function simulateSeasonInner(s,config){
+    ensureState(s);s.history=[];s.jury=[];s.evicted=[];s.nominees=[];s.povPlayers=[];s.vetoWinners=[];s.currentHOH=null;s.originalHOH=null;s.finale=null;s.backdoorPlanActive=false;s.backdoorTargetId=null;s.backdoorPlanCount=0;s.intendedTarget=null;s.targetHistory=[];s.powers=[];s.temptations=[];s.firstTemptation=null;s.treeOfTemptation=null;s.battleBack=null;s.battleBackPlayed=false;s.normalEvictionCount=0;s.finalExitOrder=[];s.temptationCompetitionUnlocked=false;s.haltingHexUsed=false;if(window.StoryLedger)window.StoryLedger.begin(s);else s.story=null;s.compCursor=2;s.liveEvictionCount=0;s.haveNots=[];s.haveNotHistory=[];s.goldenFinds=[];s.napWarnings=[];s.houseguests.forEach(h=>{h.active=h.slot!==17;h.safe=false;h.nominated=false;h.juryMember=false;h.evicted=false;h.selfEvicted=false;h.thirdNominee=false;h.temtpNominee=false;h.friendshipBracelet=false;h.placement=null;h.mustThrowFirstHOH=false;h.denUsed=false;h.treeUsed=false;h.pendantUntil=0;h.nominationCurseUntil=0;h.usedNominationCurse=false;h.noNextHOH=false;h.bounty=0;h.eliminateTwoVotes=false;});
+    runPremiere(s);let week=2,guard=0;while(living(s).length>3&&week<=18&&guard<24){runCycle(s,week,1);week++;guard++;}runFinale(s);if(window.LiveFeeds?.addToSeason)window.LiveFeeds.addToSeason(s);if(s.story&&window.Narrator)window.Narrator.apply(s);return s;
   }
-  window.SeasonEngine={simulateSeason,displayName,ordinal};
+  // Seeded RNG: every Math.random call inside a simulation (engine, relationships,
+  // competitions, live feeds) draws from one reproducible stream when a seed is used.
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function hashSeed(v){const str=String(v);let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+  function simulateSeason(s,config){
+    s.settings=s.settings||{};
+    const raw=s.settings.seed;
+    const hasSeed=raw!==undefined&&raw!==null&&String(raw).trim()!=='';
+    const seedText=hasSeed?String(raw).trim():String(Math.floor(Math.random()*1e9));
+    s.seedUsed=seedText;
+    const orig=Math.random;
+    Math.random=mulberry32(hashSeed(seedText));
+    try{return simulateSeasonInner(s,config);}finally{Math.random=orig;}
+  }
+  window.SeasonEngine={simulateSeason,displayName,ordinal,mulberry32,hashSeed};
 })();

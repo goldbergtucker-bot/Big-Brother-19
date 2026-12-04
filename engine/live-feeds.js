@@ -177,6 +177,12 @@
     W.bracelets=firstOf(evs,'friendship-bracelets');
     W.hitRoad=firstOf(evs,'hit-the-road');
     W.firstPress=firstOf(evs,'temptation-25000');
+    // Season-wide facts the house can know about (read-only): the Halting Hex, Battle Back, who entered the Temptation Competition.
+    W.hexDen=allHistory.find(e=>e.type==='den-of-temptation'&&e.powerId==='halting-hex')||null;
+    W.hexUsedBefore=allHistory.some(e=>e.type==='halting-hex'&&Number.isFinite(e.week)&&e.week<week);
+    W.battleEv=allHistory.find(e=>e.type==='battleback-return')||null;
+    W.denAny=allHistory.filter(e=>e.type==='den-of-temptation'&&Number.isFinite(e.week)&&e.week<=week);
+    W.tempEntrants=(W.tempComp&&W.tempComp.participants)||[];
     // The eviction (or cancelled eviction) right before this week's HOH: last Thursday's live show.
     let prev=null,prevHex=null;
     for(let i=hohIndex-1;i>=0;i--){const e=allHistory[i];if(e.type==='eviction'&&!prev)prev=e;if(e.type==='halting-hex'&&!prev&&!prevHex)prevHex=e;if(prev||prevHex)break;}
@@ -187,7 +193,9 @@
   function atLeast(day,min,dayX,minX){const a=DAY_INDEX(day),b=DAY_INDEX(dayX);return a>b||(a===b&&min>=minX);}
   const T=(h,m=0)=>h*60+m;
   // Moments in the week (BBT) when information becomes common knowledge in the house.
-  const MOMENT={tempCompDone:['Friday',T(11,45)],nomsDone:['Friday',T(14,10)],selfEvict:['Friday',T(16,40)],replDone:['Friday',T(17,40)],povDraw:['Friday',T(18,5)],povDone:['Saturday',T(17,50)],vetoDone:['Monday',T(13,5)]};
+  // Weekly rhythm: HOH Thursday night; Temptation Competition (weeks 5-7) Friday afternoon, before the Friday-night nominations;
+  // Veto players picked Saturday afternoon, Veto played Saturday night; Veto ceremony Monday afternoon; live eviction Thursday.
+  const MOMENT={tempCompDone:['Friday',T(16,45)],nomsDone:['Friday',T(20,20)],selfEvict:['Friday',T(21,15)],replDone:['Friday',T(22,10)],povDraw:['Saturday',T(15,35)],povDone:['Saturday',T(22,5)],vetoDone:['Monday',T(15,40)]};
   const reached=(day,min,k)=>atLeast(day,min,MOMENT[k][0],MOMENT[k][1]);
 
   function makeCtx(s,W,anchor,day,minute){
@@ -230,6 +238,19 @@
     c.voteOf=id=>{const v=votes.find(x=>x.voterId===id);return v?hgById(v.targetId):null;};
     c.hasEviction=!!W.evict&&!W.hex;
     c.backdoorTarget=W.noms?.backdoorTargetId?hgById(W.noms.backdoorTargetId):null;
+    // The Halting Hex is usable from the Week 3 Den until its Week 6 expiry; the house learns what it unlocks when the Temptation Competition starts.
+    const hx=W.hexDen;
+    c.hexActive=!!(hx&&W.week>=hx.week&&W.week<=hx.week+3&&!W.hexUsedBefore&&activeIds.includes(hx.winnerId)&&(W.week>hx.week||atLeast(day,minute,'Friday',T(15,0))));
+    c.hexHolder=c.hexActive?hgById(hx.winnerId):null;
+    c.hexKnown=c.hexActive&&W.week>=hx.week+2;
+    c.hexLast=c.hexActive&&W.week===hx.week+3;
+    c.tempEnts=(W.tempEntrants||[]).map(hgById).filter(h=>h&&activeIds.includes(h.id));
+    c.tempNon=c.active.filter(h=>h.id!==W.hohId&&!c.tempEnts.some(e=>e.id===h.id));
+    c.tempWeek=!!W.tempComp;
+    // Battle Back: before the fourth eviction it is only speculation; afterwards the returnee is a fact of life in the house.
+    c.battleComing=!!W.battleEv&&W.week<4;
+    c.denToday=W.den&&(W.den.week===W.week)?W.den:null;
+    c.treeWeek=W.week>=8&&W.week<=10;
     c.hohNoms=(W.noms?.hohNomineeIds||[]).map(hgById).filter(Boolean);
     c.alliances=(s.alliances||[]).filter(a=>a.active!==false).map(a=>({a,members:(a.memberIds||[]).filter(id=>activeIds.includes(id)).map(hgById).filter(Boolean)})).filter(x=>x.members.length>=2);
     return c;
@@ -542,7 +563,7 @@
     ['B','I\'m a terrible student. You\'ll hate it. // Challenge accepted.'],
     ['A','Ha. We\'ll see. When we get out, you\'re coming with me. // We\'ll see. Tomorrow, 9 a.m., I\'m not kidding.']
   ]);
-  S('getting-ready','social','close',['Bathroom','Bedroom'],{when:c=>c.minute<T(13)||c.minute>=T(17)},[
+  S('getting-ready','social','close',['Bathroom','Bedroom'],{when:c=>c.minute<T(13)||(c.minute>=T(17)&&c.minute<T(24))},[
     ['A','How long have you been in front of that mirror? I counted. // Move over, I need the mirror for two minutes.'],
     ['B','It\'s a process. You can\'t rush perfection. // Two minutes? You said that yesterday and I waited forty.'],
     ['A','Is it crazy that I miss having a real hair dryer? This one is a hair-suggestion machine. // Okay, be honest, is this shirt too much?'],
@@ -865,7 +886,7 @@
     ['A','That\'s a lie and you know it. // Wow. So that\'s what you really think.'],
     ['B','I\'m done with this conversation. // We can talk when you\'ve calmed down.']
   ]);
-  S('noms-speculate','strategy','any',['Living Room','Bedroom','Kitchen','Bathroom'],{when:c=>!c.hasNoms&&c.day==='Friday'&&c.minute>=T(8,30)&&c.minute<T(13),hohNotInScene:true},[
+  S('noms-speculate','strategy','any',['Living Room','Bedroom','Kitchen','Bathroom'],{when:c=>!c.hasNoms&&c.day==='Friday'&&c.minute>=T(10),hohNotInScene:true},[
     ['A','The ceremony is today. I feel like I\'m going to be sick. // Ceremony day. I didn\'t sleep at all.'],
     ['B','Same. Everyone keeps saying they\'re safe and I don\'t believe it. // Let\'s not talk about it. I\'ll just freak out.'],
     ['A','Who do you think {hoh} puts up? // I\'ve got three guesses. And I don\'t like any of them.'],
@@ -873,7 +894,7 @@
     ['A','If it\'s me, I\'m going to cry. If it\'s you, I\'m going to cry for you. // I\'m going to go shower. Maybe it\'ll calm me down.'],
     ['B','Good luck. Whatever happens, we\'re good, okay? // Let\'s meet up right after.']
   ]);
-  S('noms-speculate-b','strategy','any',['Kitchen','Bedroom','Backyard — Patio'],{when:c=>!c.hasNoms&&c.day==='Friday'&&c.minute>=T(8,30)&&c.minute<T(13),hohNotInScene:true},[
+  S('noms-speculate-b','strategy','any',['Kitchen','Bedroom','Backyard — Patio'],{when:c=>!c.hasNoms&&c.day==='Friday'&&c.minute>=T(10),hohNotInScene:true},[
     ['A','Is it just me, or is everybody acting weirdly nice? // Everybody\'s being so sweet to {hoh} today. It\'s making me nervous.'],
     ['B','It\'s not just you. It\'s a performance. // Ha. Yeah. People are practically carrying {hoh}\'s bags.'],
     ['A','I\'m trying to figure out who\'s safe and who isn\'t. Nobody will say. // I don\'t know whether to campaign or play it cool.'],
@@ -890,7 +911,7 @@
     ['B','If you win, you better remember me. // Everyone\'s a liar in veto week.'],
     ['A','I\'ll remember. Cross my heart. // Ha. We\'ll see who wins and who cries.']
   ]);
-  S('veto-day-morning','social','crowd',['Kitchen','Living Room'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
+  S('veto-day-morning','social','crowd',['Kitchen','Living Room'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(15)&&c.count>=4},[
     ['A','Is it today? Is the veto today? My stomach hurts. // Did anybody sleep? I\'m wrecked.'],
     ['B','Pretty sure it\'s today. They always do it when you least expect. // I barely slept. I kept running through every possible comp.'],
     ['C','Just don\'t think about it. Eat something. // Whoever\'s playing, please eat. You can\'t compete on a coffee and a granola bar.'],
@@ -898,7 +919,7 @@
     ['B','You\'re not fine. It\'s okay. // We\'re all freaking out. It\'s a thing.'],
     ['C','Good luck to everybody. Seriously. May the best person win. // And may it not be anybody who\'s going to ruin my week.']
   ]);
-  S('veto-day-morning-b','social','crowd',['Kitchen','Backyard — Patio'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
+  S('veto-day-morning-b','social','crowd',['Kitchen','Backyard — Patio'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(15)&&c.count>=4},[
     ['A','Does anybody know what time it is? Today feels like it\'s going to be a big one. // I woke up feeling like something\'s about to happen.'],
     ['B','It\'s veto day. Everything feels like that on veto day. // That\'s just nerves. It\'s always like that.'],
     ['C','I\'m just going to eat as much as I can. You can\'t play a comp on an empty stomach. // I don\'t care about anything until I\'ve had a coffee.'],
@@ -906,7 +927,7 @@
     ['B','It\'s going to be something slippery. It\'s always something slippery. // Last time I got a face full of slime. Never again.'],
     ['C','Good luck to everyone playing. Don\'t forget the rest of us who just want to watch from the couch. // Somebody grab the popcorn.']
   ]);
-  S('veto-day-ready','fun','group',['Living Room','Bedroom'],{when:c=>c.day==='Saturday'&&c.minute>=T(12,30)&&c.minute<T(14,15)&&c.povPlayersKnown,pp:true},[
+  S('veto-day-ready','fun','group',['Living Room','Bedroom'],{when:c=>c.day==='Saturday'&&c.minute>=T(15,40)&&c.minute<T(19,20)&&c.povPlayersKnown,pp:true},[
     ['A','Do I look okay? Is this the right outfit for a mystery competition? // Should I wear sneakers? I don\'t know what they\'re going to make us do.'],
     ['B','You look fine. You\'re overthinking it. // Wear whatever you can move in.'],
     ['C','I always get stuck in the first round. // I hope it\'s not a memory thing. I can\'t remember what I had for breakfast.'],
@@ -1190,7 +1211,7 @@
   ]);
 
   /* ===== scenes tied to specific simulator events ===== */
-  S('prev-evict-react','react','any',['Living Room','Kitchen','Bedroom','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(21)},[
+  S('prev-evict-react','react','any',['Living Room','Kitchen','Bedroom','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(25)},[
     ['A','I still can\'t believe {out} is gone. // That was so weird, watching {out} walk out that door.'],
     ['B','I know. The house already feels different. // It hasn\'t sunk in yet. I keep expecting {out} to walk in.'],
     ['A','Did you see the votes? Some of those surprised me. // I\'m still mad about how some people voted.'],
@@ -1198,7 +1219,7 @@
     ['A','It\'s going to be a long week. // And now a new HOH. Everybody\'s going to be scrambling.'],
     ['B','Let\'s just keep our heads down tonight. // Come on, let\'s grab food. I can\'t think on an empty stomach.']
   ]);
-  S('prev-evict-react-b','react','any',['Living Room','Bedroom','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(21)},[
+  S('prev-evict-react-b','react','any',['Living Room','Bedroom','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(25)},[
     ['A','The room feels so quiet without {out}. // I keep looking over at {out}\'s bed.'],
     ['B','I know. It\'s so strange. One minute they\'re here, the next minute they\'re gone. // Same. It still doesn\'t feel real.'],
     ['A','Did you see the way everyone reacted when the votes came out? // I wasn\'t expecting some of those votes.'],
@@ -1206,7 +1227,7 @@
     ['A','Do you think {out} knew? // I hope {out} isn\'t too mad at me.'],
     ['B','I think {out} knew the whole time. It\'s the game. // We\'ll all find out how we feel in a few weeks.']
   ]);
-  S('prev-evict-react-c','react','any',['Kitchen','Living Room','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(21)},[
+  S('prev-evict-react-c','react','any',['Kitchen','Living Room','Backyard — Patio'],{when:c=>!!c.prevOut&&c.day==='Thursday'&&c.minute<T(25)},[
     ['A','I\'m weirdly hungry after all that. Does anybody else want to eat? // I need food. Evictions make me starving.'],
     ['B','I can\'t eat. My stomach\'s doing flips. // I can always eat. It\'s my coping mechanism.'],
     ['A','It\'s so weird that {out} is gone and we\'re just standing here making sandwiches. // Okay, but {out} would want us to eat. Probably.'],
@@ -1228,14 +1249,14 @@
     ['B','Let\'s see what happens tomorrow. Nobody does anything tonight. // Don\'t over-think it. We have a night to sleep on it.'],
     ['A','I\'m going to over-think it anyway. // I\'m going to be up all night.']
   ]);
-  S('hoh-celebrates','social','hoh',['HOH Room'],{when:c=>c.hoh&&c.day==='Thursday'&&c.minute<T(22)},[
+  S('hoh-celebrates','social','hoh',['HOH Room'],{when:c=>c.hoh&&c.day==='Thursday'&&c.minute<T(24)},[
     ['A','Come see the room! Look at this! There\'s a whole wall of photos! // Okay, I\'m obsessed with this room already.'],
     ['B','I love this. You totally earned it. // It\'s huge. Ugh, I\'m jealous. I\'ll sleep on the floor if you let me.'],
     ['A','I need a minute to think before I decide anything. For now, I just want to enjoy it. // Everyone\'s going to be so nice to me this week. I know it. It\'s still fun.'],
     ['B','Enjoy it. You deserve it. // Take a picture of it. For when we\'re out.'],
     ['A','I wish I could have shown my family. // This is the coolest thing that\'s ever happened to me.']
   ]);
-  S('hoh-celebrates-b','social','hoh',['HOH Room'],{when:c=>c.hoh&&c.day==='Thursday'&&c.minute<T(22)},[
+  S('hoh-celebrates-b','social','hoh',['HOH Room'],{when:c=>c.hoh&&c.day==='Thursday'&&c.minute<T(24)},[
     ['A','Okay, tour time. Look at the bed. LOOK at it. // Do you want to see the best part? The little basket of treats.'],
     ['B','I\'m jealous and also proud. // This is not fair. I want to live here.'],
     ['A','I almost fell off the stairs. Twice. // I was shaking so much when I won I almost couldn\'t read the letter.'],
@@ -1243,7 +1264,7 @@
     ['A','Okay, but I need to think about the week. It\'s a lot. // I know I should be thinking, but I just want to sit on this bed.'],
     ['B','Sit. Enjoy it. Tomorrow\'s a new day. // You\'ve earned five minutes of just being happy.']
   ]);
-  S('vote-confront','drama','prevvote',['Kitchen','Backyard — Patio','Bedroom','Living Room'],{when:c=>!!c.prevOut&&c.prevVotes.length>0&&(c.day==='Thursday'&&c.minute>=T(18)||c.day==='Friday'&&c.minute<T(12)),needPrevVote:true},[
+  S('vote-confront','drama','prevvote',['Kitchen','Backyard — Patio','Bedroom','Living Room'],{when:c=>!!c.prevOut&&c.prevVotes.length>0&&(c.day==='Thursday'||c.day==='Friday'&&c.minute<T(13)),needPrevVote:true},[
     ['A','Can I ask you something and you tell me the truth? Did you vote to send {out} home? // I want to talk about last night\'s vote.'],
     ['B','Yeah. I did. I\'m not going to lie. // Why, what did you hear?'],
     ['A','I just thought you were closer to {out} than that. // I thought we were on the same page.'],
@@ -1252,7 +1273,7 @@
     ['B','You stand fine with me. That\'s a separate thing. // I get it. If it helps, I wasn\'t looking forward to it.'],
     ['A','Okay. Let\'s keep it honest from here. // We\'ll see. Actions from now on.']
   ]);
-  S('vote-thanks','strategy','prevvote',['Kitchen','Backyard — Patio','Bedroom'],{when:c=>!!c.prevOut&&c.prevVotes.length>0&&c.day==='Thursday'&&c.minute>=T(18),needPrevVote:true,sameVote:true},[
+  S('vote-thanks','strategy','prevvote',['Kitchen','Backyard — Patio','Bedroom'],{when:c=>!!c.prevOut&&c.prevVotes.length>0&&c.day==='Thursday',needPrevVote:true,sameVote:true},[
     ['A','I\'m glad we saw it the same way last night. // Hey, I noticed we both voted the same way on {out}.'],
     ['B','Same. It was kind of obvious. // Yeah. I figured we would.'],
     ['A','It\'s good to know somebody else in here thinks the same way. // It\'s nice to know I\'m not alone.'],
@@ -1267,7 +1288,7 @@
     ['A','Great. So we\'ve got to be nice to someone we sent out the door. // That\'s going to be a mess.'],
     ['B','Just be careful what you say. Everyone\'s a target now.']
   ]);
-  S('returnee-cam','cam','solo',['Bedroom','Backyard — Lounge chairs'],{when:c=>!!c.returnee&&c.day==='Thursday'&&c.minute<T(23,30),isReturnee:true},[
+  S('returnee-cam','cam','solo',['Bedroom','Backyard — Lounge chairs'],{when:c=>!!c.returnee&&c.day==='Thursday'&&c.minute<T(25),isReturnee:true},[
     ['A','I can\'t believe I\'m back in this house. I thought it was over. // I\'m back. I\'m actually back. I\'m going to go slow and listen to everything.'],
     ['A','I\'m not going to go in guns blazing. I\'m going to watch, listen, and figure out who actually had my back. // Everybody\'s smiling at me. I know they\'re nervous.'],
     ['A','This is a second chance, and I\'m going to play like it. // I have nothing to lose now.']
@@ -1297,19 +1318,19 @@
     ['A','This game is crazy. // Poor {selfev}. I hope everything\'s okay.'],
     ['B','Me too. Let\'s just make sure we\'re safe. // We should talk to {hoh} before the replacement.']
   ]);
-  S('entry-newbie','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>!!c.W.entry&&c.day==='Thursday'&&c.minute<T(23),needEntry:true},[
+  S('entry-newbie','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>!!c.W.entry&&c.day==='Thursday'&&c.minute<T(25),needEntry:true},[
     ['A','So, {entrant}. You walk in last and now you\'re deciding who\'s safe. // I\'m kind of obsessed that {entrant} just walked in and everything changed.'],
     ['B','Honestly, I\'m so confused. How does that even work? // I can\'t decide if it\'s great or terrible.'],
     ['A','I like {entrant}. But I don\'t know what to make of that. // I don\'t trust anyone who has that much power.'],
     ['B','Me neither. Let\'s see where it goes. // Let\'s be nice to {entrant}. For now.']
   ]);
-  S('bracelet-chat','react','any',['Bedroom','Backyard — Patio','Living Room'],{when:c=>!!c.W.bracelets&&c.week===1&&c.day==='Thursday'&&c.minute<T(23),needBracelets:true},[
+  S('bracelet-chat','react','any',['Bedroom','Backyard — Patio','Living Room'],{when:c=>!!c.W.bracelets&&c.week===1&&c.day==='Thursday'&&c.minute<T(25),needBracelets:true},[
     ['A','So some people got bracelets and some people didn\'t. That\'s going to leave a mark. // That whole bracelet thing was brutal.'],
     ['B','I know. It basically split the house in half. // I can\'t stop thinking about who got one and who didn\'t.'],
     ['A','I\'m not mad. But I\'m going to remember. // Do you think it\'s because of first impressions?'],
     ['B','Probably. First impressions are everything. // I don\'t know. I just hope it doesn\'t come back on us.']
   ]);
-  S('temp-react','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>c.tempCompDone&&c.tempWinner&&c.tempLoser&&c.day==='Friday'&&c.minute<T(14),needTemp:true,hohNotInScene:true},[
+  S('temp-react','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>c.tempCompDone&&c.tempWinner&&c.tempLoser&&c.day==='Friday'&&c.minute<T(19),needTemp:true,hohNotInScene:true},[
     ['A','So {tempwin} won the competition and is safe. And {temploser} is going up. // That competition was brutal. {tempwin} is immune and {temploser} is a nominee.'],
     ['B','I feel terrible for {temploser}. That\'s a nightmare. // {tempwin} looked so calm. I\'m jealous.'],
     ['A','Do you think {hoh} will go after {temploser} too? // This changes everything about the nominations.'],
@@ -1318,12 +1339,12 @@
   ]);
 
   /* ===== cam talks: a houseguest alone with the camera ===== */
-  S('firstpress-cam','cam','solo',['Bedroom','Bathroom'],{when:c=>c.week===1&&c.day==='Thursday'&&c.minute>=T(18)&&!!c.W.firstPress,isFirstPress:true},[
+  S('firstpress-cam','cam','solo',['Bedroom','Bathroom'],{when:c=>c.week===1&&c.day==='Thursday'&&!!c.W.firstPress,isFirstPress:true},[
     ['A','I took the money. I\'m not going to lie, it feels good and terrible at the same time. // I\'ve got $25,000 in my back pocket and I can\'t tell anybody.'],
     ['A','I had to sit out the first HOH. I tried to act like it was my choice. I\'m not sure anyone bought it. // The second I walked in here, I became a target. That\'s just how it is.'],
     ['A','I\'m playing smart. I\'m going to stay friendly and not give anyone a reason to look at me. // The money doesn\'t mean anything if I\'m the first one out the door.']
   ]);
-  S('den-cam','cam','solo',['Bedroom','Bathroom','Storage Room'],{when:c=>!!c.W.den&&c.day==='Friday'&&c.minute>=T(8)&&c.minute<T(14),isDenHolder:true},(c)=>{
+  S('den-cam','cam','solo',['Bedroom','Bathroom','Storage Room'],{when:c=>!!c.W.den&&c.day==='Friday'&&c.minute>=T(10)&&c.minute<T(15),isDenHolder:true},(c)=>{
     const p=c.W.den.powerId;
     return [
       ['A',p==='pendant'?'I took the Pendant of Protection. I\'m safe for the next three evictions, but somebody else is cursed because of me. // The Pendant is mine. Nobody can know. If they find out, I\'m done.':p==='ring'?'I took the Ring of Replacement. And three people had to put on toad costumes because of me. That\'s a lot of guilt. // I\'ve got the ring. I can swap myself into the veto. And three people are wearing toad costumes because of me.':'I have the Halting Hex. I can stop an eviction. Do you know how much power that is? // I took the Halting Hex. I can stop an eviction. And that\'s all I\'m going to say.'],
@@ -1331,12 +1352,12 @@
       ['A','I\'m telling nobody. Not even the people I trust. // This is the biggest secret I\'ve ever kept.']
     ];
   });
-  S('curse-cam','cam','solo',['Bedroom','Bathroom'],{when:c=>!!c.W.den&&c.W.den.powerId==='pendant'&&c.day==='Friday'&&c.minute>=T(8)&&c.minute<T(14),isCursed:true},[
+  S('curse-cam','cam','solo',['Bedroom','Bathroom'],{when:c=>!!c.W.den&&c.W.den.powerId==='pendant'&&c.day==='Friday'&&c.minute>=T(10)&&c.minute<T(15),isCursed:true},[
     ['A','I\'ve been cursed. At some point in the next three weeks, I have to put myself up as a third nominee. // Big Brother told me I have to volunteer as a third nominee in one of the next three weeks.'],
     ['A','I can\'t say anything. If I do, they\'ll know there\'s a Den and that somebody took something. // I don\'t even know who did this to me. That\'s the worst part.'],
     ['A','I\'ll just keep making friends and hope the nominations don\'t line up wrong. // The only thing I can do is win HOH and hope.']
   ]);
-  S('tree-cam','cam','solo',['Bedroom','Bathroom','Storage Room'],{when:c=>!!c.W.tree&&c.day==='Friday'&&c.minute>=T(8)&&c.minute<T(14),isTreeHolder:true},(c)=>{
+  S('tree-cam','cam','solo',['Bedroom','Bathroom','Storage Room'],{when:c=>!!c.W.tree&&c.day==='Friday'&&c.minute>=T(10)&&c.minute<T(15),isTreeHolder:true},(c)=>{
     const p=c.W.tree.powerId;
     const line={'save-friend':'I took the apple and got Save a Friend. I\'m going to keep my word with the person I save.','second-veto':'I took the apple. I got a second veto. A second veto! Nobody has any idea.','eliminate-two-votes':'I picked the apple and I can take out two votes at the eviction. That changes everything.','bounty':'I took the apple and now there\'s a bounty on my head. Five thousand dollars to whoever evicts me. Great.','no-next-hoh':'I took the apple and I can\'t play in the next HOH. I\'ve got to make sure that doesn\'t sink me.'}[p]||'I took the apple. I\'m keeping it to myself.';
     return [['A',line],['A','I can\'t tell anybody. I\'ve just got to play it cool. // Nobody knows and I\'d like to keep it that way.']];
@@ -2422,6 +2443,17 @@
     ['C','Deal. If anybody hears something, we meet here. // Good. Same time tomorrow. Everybody keep their eyes open.']
   ]);
 
+  /* ===== Summer of Temptation: highlight-only scenes (no scripted dialogue) ===== */
+  S('temp-optin-debate','strategy','crowd',['Living Room','Kitchen','Backyard — Patio','Bedroom'],{hlOnly:true,size:[3,5],cluster:true,fx:{who:'AB',warm:.2},when:c=>c.tempWeek&&!c.tempCompDone&&c.day==='Friday'&&c.minute<T(14)},[]);
+  S('temp-optin-call','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{hlOnly:true,size:[4,8],fx:{who:'all',warm:.1},when:c=>c.tempWeek&&!c.tempCompDone&&c.day==='Friday'&&c.minute<T(14,5)},[]);
+  S('temp-hoh-plan','strategy','hoh',['HOH Room','Backyard — Patio'],{hlOnly:true,when:c=>c.tempCompDone&&!c.hasNoms&&c.hoh&&c.tempWinner&&c.tempLoser&&c.day==='Friday'},[]);
+  S('hex-speculate','strategy','close',['Bedroom','Bathroom','Backyard — Patio','Storage Room'],{hlOnly:true,when:c=>c.hexKnown&&!c.hexLast&&c.hexHolder},[]);
+  S('hex-last-week','strategy','crowd',['Bedroom','Backyard — Patio','Storage Room'],{hlOnly:true,size:[3,5],cluster:true,when:c=>c.hexLast&&!!c.hexHolder},[]);
+  S('battle-rumor','strategy','crowd',['Living Room','Kitchen','Backyard — Patio','Bedroom'],{hlOnly:true,size:[3,6],cluster:true,when:c=>c.battleComing&&c.week>=2&&c.week<=3},[]);
+  S('returnee-revenge','strategy','any',['Bedroom','Backyard — Patio','Bathroom','Living Room'],{hlOnly:true,when:c=>!!c.returnee&&c.week>=4&&c.week<=7&&!(c.day==='Thursday'&&c.minute<T(23)),needReturnee:true},[]);
+  S('den-speculate','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{hlOnly:true,size:[3,6],cluster:true,when:c=>!!c.denToday&&c.day==='Friday'&&c.minute<T(16)},[]);
+  S('tree-speculate','strategy','crowd',['Bedroom','Backyard — Patio','Storage Room'],{hlOnly:true,size:[3,5],cluster:true,when:c=>c.treeWeek&&!!c.W.tree&&c.hasNoms},[]);
+
   /* ---------- filling a scene with real people ---------- */
   const ROLES='ABCDEFGHIJKL'.split('');
   const BIO_KEYS=['famrole','sib','house','kid','fear','dream','embar','regret','love','talent','peeve','comfort','proud'];
@@ -2842,14 +2874,18 @@
     if(sc.pairInterest){tok.interest=pick(personaFor(c.s,P.A).interests);}
     const tp=topicsFrom(c.s);if(tp.length)tok.topic=pick(tp);
     const used=U?U.alt:{};
+    if(sc.hlOnly){
+      // Highlight-only scenes have no scripted lines; the recap text is written from who is in the room.
+      return {lines:[],loc:pick(sc.loc),tok,chained:[],chainedInfo:[]};
+    }
     let out=expandLines(c,sc,P,tok,used);
-    const chained=[];
+    const chained=[],chainedInfo=[];
     const small=!P.list||P.list.length===2;
     if(small&&P.B&&!P.C&&FIRST_MODES.has(sc.pair)&&CHAIN_KINDS.has(sc.kind)&&(!opts||opts.chain!==false)){
       // Real conversations wander: a second (sometimes third) topic between the same two people.
       let want=chance(.85)?(chance(.5)?(chance(.3)?3:2):1):0,guard=0,last=sc;
       while(want>0&&guard++<4){
-        const cands=SCENES.filter(s2=>s2.family!==last.family&&!chained.some(x=>x.family===s2.family)&&chainOK(c,s2,P.A,P.B,U));
+        const cands=SCENES.filter(s2=>HL[s2.family]&&HL[s2.family].tails&&s2.family!==last.family&&!chained.some(x=>x.family===s2.family)&&chainOK(c,s2,P.A,P.B,U));
         if(!cands.length)break;
         const s2=wpick(cands,x=>1/(1+(U.scene[x.id]||0)*.6)*(x.kind!==last.kind?1.6:.7));
         const [a2,b2]=chance(.5)?[P.A,P.B]:[P.B,P.A];
@@ -2868,7 +2904,7 @@
         // A bridge line makes the change of subject sound like a person, not a list.
         const bridge=pick(TRANS[s2.kind]||TRANS.social);
         if(bridge&&seg[0])seg.unshift({speaker:seg[0].speaker,speakerId:seg[0].speakerId,text:bridge,who:seg[0].who});
-        out=out.concat(seg);chained.push(s2);last=s2;want--;
+        out=out.concat(seg);chained.push(s2);chainedInfo.push({sc:s2,P:P2,tok:tok2});last=s2;want--;
         if(out.length>=34)break;
       }
     }
@@ -2896,35 +2932,979 @@
     // Only people who actually speak are listed as being in the scene.
     const seen=new Set(),speakers=[];out.forEach(l=>{if(!seen.has(l.speakerId)){seen.add(l.speakerId);speakers.push(l.who);}});
     P.list=speakers;
-    return {lines:out.map(({speaker,speakerId,text})=>({speaker,speakerId,text})),loc:pick(sc.loc),tok,chained};
+    return {lines:out.map(({speaker,speakerId,text})=>({speaker,speakerId,text})),loc:pick(sc.loc),tok,chained,chainedInfo};
   }
   function trimRepeats(lines){
     const seen=new Set();return lines.filter(l=>{const k=l.speakerId+'|'+l.text;if(seen.has(k))return false;seen.add(k);return true;});
   }
 
+  /* =====================================================================
+     HIGHLIGHTS — every scene is reported the way a live-feed recap reports it:
+     a timestamped summary of who was there, what they discussed, what each one
+     wanted and what came of it. The scene engine above decides who, where, when
+     and what the house is allowed to know; this layer writes it up.
+     ===================================================================== */
+  const HL={};
+  const H=(fam,slots,tails)=>{HL[fam]={slots,tails:tails||null};};
+
+  // Third-person versions of the seeded backstory pools. Index-for-index with POOLS in p2.js,
+  // so a person's family, fears and stories stay consistent everywhere.
+  const POOLS3={
+    sib:['a younger brother','a cousin who is basically a brother','an older sister','a younger sister','a twin','an older brother','a youngest sister','an older brother'],
+    kid:['built forts in the backyard until it got dark','put on full shows for the family','memorized every song on the radio','collected rocks and gave them names','played pretend sports in the driveway','was obsessed with baking','took apart every remote control in the house','climbed everything they were told not to climb'],
+    fear:['being forgotten','letting family down','ending up alone','being average','disappointing the people who believed in them','being the reason a team loses','looking back and wishing they had tried harder','heights'],
+    dream:['open a place of their own someday','take their mom on a real vacation','buy their parents a house','write a book','travel for a full year without a plan','start a business with a best friend','finally learn to swim properly','be the person their little cousins brag about'],
+    embar:['walked into the wrong classroom and stayed for a week','called a teacher "mom" in front of the whole class','fell off the stage at a recital','waved at a stranger three separate times, convinced the stranger was waving back','sent a text about a boss to that boss','got locked out of the house in a towel','laughed so hard at a funeral that a walk outside was needed','introduced themselves to the same person four times in one night'],
+    regret:['letting a good friendship fade','being too proud to say sorry','not taking a chance when there was one','not calling home more','giving up on something they were good at','trusting the wrong person with something big'],
+    love:['a last relationship that ended because the two wanted different things','being burned by someone trusted completely','never having had a serious relationship and being picky about it','an ex who still texts every birthday','falling too fast and then being surprised when it hurts','being the friend people tell their problems to and never the one they pick'],
+    talent:['can wiggle their ears independently','can solve a Rubik\'s cube in under two minutes','does a scary-good news-anchor impression','can fall asleep anywhere in ninety seconds','can name every state capital in order','can burp the first line of the alphabet'],
+    peeve:['people who chew with their mouth open','wet towels on the bed','people who talk during movies','anyone who says "no offense" right before being offensive','slow walkers in a hallway','a sink full of dishes'],
+    comfort:['boxed mac and cheese','a grandmother\'s soup','a greasy breakfast sandwich','cold pizza at midnight','plain buttered noodles','anything with melted cheese'],
+    proud:['being the first in the family to go this far from home','how hard they have worked to get here','never quitting when it got ugly','how far they have come on their own','showing up for friends']
+  };
+  function bio3For(s,p){
+    let cache=BIOS3.get(s);if(!cache){cache={};BIOS3.set(s,cache);}
+    if(cache[p.id])return cache[p.id];
+    const salt=s.season?.name||'';
+    const b1=bioFor(s,p);
+    const idx=(f,n)=>hashStr(`${p.id}|${f}|${salt}`)%n;
+    const b={famrole:b1.famrole,sib:b1.sib==='my family'?'family':POOLS3.sib[idx('fam',POOLS3.sib.length)],house:b1.house};
+    const g=gKey(p),hisW=g==='m'?'his':g==='f'?'her':'their',himW=g==='m'?'him':g==='f'?'her':'them';
+    Object.keys(POOLS3).forEach(k=>{if(k!=='sib')b[k]=POOLS3[k][idx(k,POOLS3[k].length)].replace(/\btheir\b/g,hisW).replace(/\bthem\b/g,himW).replace(/\bthemselves\b/g,g==='m'?'himself':g==='f'?'herself':'themselves');});
+    return cache[p.id]=b;
+  }
+  const BIOS3=new WeakMap();
+
+  const LOC_PHRASE={'Kitchen':['in the kitchen','the kitchen'],'Bedroom':['in the bedroom','the bedroom'],'Bathroom':['in the bathroom','the bathroom'],'Living Room':['in the living room','the living room'],
+    'Backyard — Patio':['on the patio','the patio'],'Backyard — Pool':['by the pool','the pool'],'Backyard — Lounge chairs':['on the backyard lounge chairs','the lounge chairs'],'Backyard — Hammock':['in the backyard hammock','the hammock'],
+    'Backyard — Hot Tub':['in the hot tub','the hot tub'],'Gym':['in the gym','the gym'],'HOH Room':['in the HOH room','the HOH room'],'Storage Room':['in the storage room','the storage room']};
+  const locIn=l=>(LOC_PHRASE[l]||['in the '+String(l||'house').replace(/^Backyard — /,'').toLowerCase()])[0];
+  const locThe=l=>(LOC_PHRASE[l]||[0,'the '+String(l||'house').replace(/^Backyard — /,'').toLowerCase()])[1];
+
+  const gKey=p=>{const g=String(p?.gender||'').toLowerCase();return g==='male'?'m':g==='female'?'f':null;};
+  // Pronoun tokens fall back to the name when the cast doesn't specify a gender, so no sentence ever guesses.
+  function pronTokens(t,role,p){
+    const n=nick(p),g=gKey(p),cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
+    const he=g==='m'?'he':g==='f'?'she':n,his=g==='m'?'his':g==='f'?'her':n+'\'s',him=g==='m'?'him':g==='f'?'her':n;
+    t[role+'.he']=he;t[role+'.He']=cap(he);t[role+'.his']=his;t[role+'.His']=cap(his);t[role+'.him']=him;
+  }
+  const HL_GENERIC={
+    social:[['{names} spend a stretch of the day {loc}, trading stories and jokes about life before the game.']],
+    fun:[['{names} spend some downtime {loc}, goofing around and laughing about the week.']],
+    emotional:[['{A} and {B} have a quiet, heartfelt talk {loc} about how they are holding up in the house.']],
+    personal:[['{A} and {B} trade stories about their lives outside the house {loc}.']],
+    drama:[['{A} and {B} have a tense exchange {loc}, and neither one lets the issue drop.']],
+    gossip:[['{A} and {B} gossip {loc} about what the rest of the house has been up to.']],
+    strategy:[['{A} and {B} talk game {loc}, weighing where the votes sit this week.']],
+    alliance:[['{names} check in with each other {loc} about where the group stands.']],
+    flirt:[['{A} and {B} flirt {loc}, and the teasing goes on for a while.']],
+    react:[['{names} talk through what just happened in the house.']],
+    cam:[['{A} talks to the cameras about the week.']]
+  };
+
+  function pronTokensOf(p){const o={};pronTokens(o,'Z',p);return {he:o['Z.he'],his:o['Z.his'],him:o['Z.him']};}
+  function hlTokens(c,sc,P,tok0,loc){
+    const t=Object.assign({},tok0||{});
+    ROLES.forEach(r=>{
+      if(!P[r])return;
+      const b=bio3For(c.s,P[r]);
+      BIO_KEYS.forEach(k=>{t[r+'.'+k]=b[k];});
+      pronTokens(t,r,P[r]);
+    });
+    if(P.X)pronTokens(t,'X',P.X);
+    if(P.Y)pronTokens(t,'Y',P.Y);
+    const list=(P.list&&P.list.length?P.list:ROLES.map(r=>P[r]).filter(Boolean));
+    const nicks=list.map(nick);
+    t.names=joinNames(nicks);
+    t.count=String(list.length);
+    t.countw=({2:'two',3:'three',4:'four',5:'five',6:'six',7:'seven',8:'eight',9:'nine',10:'ten',11:'eleven',12:'twelve',13:'thirteen'})[list.length]||String(list.length);
+    const rest=list.filter(p=>!(P.A&&p.id===P.A.id));
+    if(rest.length)t.rest=joinNames(rest.map(nick));
+    const oth=list.filter(p=>!(P.A&&p.id===P.A.id)&&!(P.B&&p.id===P.B.id));
+    if(oth.length)t.others=joinNames(oth.map(nick));
+    if(oth.length)t.othersn=String(oth.length);
+    if(loc){t.loc=locIn(loc);t.place=locThe(loc);}
+    // what the house can see of this week's vote, and how a voter's stance squares with how they actually vote
+    const evv=(c.W.evict&&c.W.evict.votes)||[];
+    if(c.hasEviction&&evv.length&&c.noms.length>=2){const gid=c.W.evict.evictedId;const g=evv.filter(v=>v.targetId===gid).length;t.vgoer=String(g);t.vstay=String(evv.length-g);t.tally=g+'-'+(evv.length-g);}
+    if(P.A&&P.B&&c.voteOf){const v=c.voteOf(P.B.id);if(v&&c.hasEviction){t.pledge=v.id===P.A.id?`${nick(P.B)} stays noncommittal and never actually promises ${nick(P.A)} a vote`:`${nick(P.B)} tells ${nick(P.A)} ${pronTokensOf(P.B).he} is leaning toward keeping ${nick(P.A)}`;}}
+    if(c.hexHolder&&c.hexKnown)t.hexh=nick(c.hexHolder);
+    if(c.tempEnts&&c.tempEnts.length)t.tempn=String(c.tempEnts.length);
+    if(c.tempNon&&c.tempNon.length)t.tempnon=joinNames(c.tempNon.map(nick));
+    // small pools of everyday detail so the same kind of moment never reads the same way twice
+    t.gripe=pick(['leaving dishes in the sink for everyone else','talking over people at dinner','never committing to a side in any conversation','spending suspiciously more time with the HOH than anyone else','telling the whole house how well the game is going','expecting everyone else to pick up the slack','disappearing whenever it is time to cook or clean','saying one thing to one person and something different to the next','going quiet whenever the group talks strategy','claiming the best spot by the pool every single day']);
+    {const xn=P.X?nick(P.X):'that person';t.gripe2=pick(['a conversation that stopped the moment '+xn+' walked in','a story that has changed three times since Monday','how many private chats '+xn+' seems to be having','how quickly '+xn+' brought up the vote without being asked','how often '+xn+' brings up what '+xn+' would do with the money']);}
+    t.food=pick(['scrambled eggs and toast','a big pot of pasta','grilled cheese sandwiches','chicken and rice','a pan of nachos','pancakes','tacos with whatever is left in the pantry','a giant salad nobody asked for']);
+    t.game=pick(['cards','charades','a trivia game','a board game','dominoes','a round of poker for dishes duty']);
+    t.drink=pick(['coffee','iced tea','a pot of tea','instant hot chocolate']);
+    t.wish=pick(['a cheeseburger','a real bed','a hot shower with water pressure','a phone with all their messages','their own pillow','a night out with friends']);
+    return t;
+  }
+
+  // Picks one alternative per slot, preferring ones this feed has not used yet. Alternatives whose
+  // tokens are not available in this situation are simply not eligible.
+  function chooseOpt(alts,tok,U){
+    const ok=[];
+    alts.forEach(a=>{const f=fill(a,tok);if(f!=null)ok.push([a,f]);});
+    if(!ok.length)return null;
+    const used=U.hl||(U.hl={});
+    let best=Infinity;ok.forEach(([a])=>{best=Math.min(best,used[a]||0);});
+    const pool=ok.filter(([a])=>(used[a]||0)===best);
+    const [a,f]=pick(pool);used[a]=(used[a]||0)+1;
+    return f;
+  }
+  const ensureStop=t=>/[.!?"”]$/.test(t)?t:t+'.';
+  const TAIL_LEAD=['Later in the conversation, ','Before they part, ','As the talk wanders, ','Eventually the subject changes, and ','Then, ','Afterward, '];
+  const AUD_LINES=[['{aud} wander over and join in before the group breaks up.','{aud} wanders over and joins in before it breaks up.'],['{aud} drift in partway through and add their own two cents.','{aud} drifts in partway through and adds an opinion.'],['{aud} are within earshot for most of it and chime in now and then.','{aud} is within earshot for most of it and chimes in now and then.'],['The conversation widens when {aud} sit down and weigh in.','The conversation widens when {aud} sits down and weighs in.'],['{aud} get pulled into the talk before it ends.','{aud} gets pulled into the talk before it ends.'],['{aud} join in toward the end and push the conversation in a different direction.','{aud} joins in toward the end and pushes the conversation in a different direction.']];
+  // Real conversations rarely stay at exactly two people: bystanders who get along with both are drawn in.
+  const WIDEN={strategy:.8,gossip:.75,drama:.5,social:.75,fun:.75,react:.75,personal:.3,emotional:.22,alliance:0,flirt:0,cam:0};
+  function widen(c,hit){
+    const {sc,P}=hit;
+    if(sc.hlOnly||sc.noAudience||sc.pair==='solo'||P.C||!P.B||(P.list&&P.list.length!==2))return;
+    if((hit.r.chainedInfo||[]).length)return;
+    if(!chance(WIDEN[sc.kind]||0))return;
+    const n=wpick([1,2,3,4],k=>[.4,.33,.19,.08][k-1]);
+    const more=audienceFor(c,P,sc,n,c._U);
+    if(more.length)hit.P.list=[P.A,P.B,...more];
+  }
+
+  function composeHL(c,hit){
+    widen(c,hit);
+    const {sc,P,r}=hit,U=c._U;
+    const tok=hlTokens(c,sc,P,r.tok,r.loc);
+    const spec=HL[sc.family]||{slots:HL_GENERIC[sc.kind]||HL_GENERIC.social};
+    const parts=[];
+    spec.slots.forEach(slot=>{const t=chooseOpt(slot,tok,U);if(t)parts.push(ensureStop(t));});
+    if(!parts.length){const g=HL_GENERIC[sc.kind]||HL_GENERIC.social;const t=chooseOpt(g[0],tok,U);if(t)parts.push(ensureStop(t));}
+    const usedLead=new Set();
+    (r.chainedInfo||[]).forEach(ci=>{
+      const sp=HL[ci.sc.family];if(!sp||!sp.tails)return;
+      const t2=hlTokens(c,ci.sc,ci.P,ci.tok,r.loc);
+      const tl=chooseOpt(sp.tails,t2,U);
+      if(tl){const ld=pick(TAIL_LEAD.filter(x=>!usedLead.has(x))||TAIL_LEAD);usedLead.add(ld);parts.push(ensureStop(ld+tl));}
+    });
+    // Anyone else in the room is part of the report, not a silent extra.
+    const small=sc.pair!=='crowd'&&sc.pair!=='group'&&sc.pair!=='alliance'&&sc.pair!=='allynom'&&sc.pair!=='solo';
+    if(small&&tok.others&&!P.C&&!(r.chainedInfo||[]).length){
+      const sing=tok.othersn==='1';const a=chooseOpt(AUD_LINES.map(x=>x[sing?1:0].replace('{aud}','{others}')),tok,U);if(a)parts.push(a);
+    }
+    return clean(parts.join(' ')).replace(/\s+([,.;!?])/g,'$1');
+  }
+
+  /* ===== highlights: everyday life ===== */
+  H('breakfast',[
+    ['{A} and {B} are among the first up {loc}, making {drink} and splitting {food} before the rest of the house stirs.','{A} and {B} meet {loc} over {drink} and start comparing notes on who snored and who kept everyone awake.','{A} and {B} put together {food} {loc} and talk about how little either of them slept.'],
+    ['They joke about last night, and {A} threatens to make a bigger breakfast for the whole house if anyone else shows up.','{B} says the AC kept blowing on {B.his} bed all night, and {A} swears the walls were shaking from somebody\'s snoring.','The two settle into an easy routine, trading small complaints about the house and who has been hogging the good pans.']
+  ],[
+    '{A} and {B} plan a bigger breakfast for the whole house, with {A} on eggs and {B} hunting for a clean pan.','{A} and {B} debate what to make for everyone, and {B} makes it clear nobody touches the good cheese.'
+  ]);
+  H('pool-lounging',[
+    ['{A} and {B} stretch out {loc} and enjoy the sun, the first real downtime either of them has had all week.','{A} and {B} lounge {loc} for the afternoon, and {B} warns {A} that {A.he} is already getting pink.'],
+    ['They lose track of what day it is and agree it feels like they have been in the house far longer than they have.','They play a round of "first thing you eat when you walk out," and {A} says {A.he} wants {A.his} {A.comfort}, while {B} goes for {B.comfort}.','They talk about how strange it is to feel on vacation and under a microscope at the same time.']
+  ],[
+    '{A} and {B} play a round of what each would eat first when they leave, and {A} names {A.comfort}.','{A} and {B} agree they need to spend more time just relaxing and less time worrying about the week.'
+  ]);
+  H('hammock-talk',[
+    ['{A} and {B} climb into the hammock {loc} and finally get a quiet minute away from the rest of the house.','{A} and {B} slip away to the hammock {loc} to decompress after a long day.'],
+    ['{A} admits this is the first time all day {A.he} has felt able to breathe, and {B} says the pressure is getting to {B.him} too.','{A} tells {B} how tiring it is to be "on" every hour, and {B} says the two of them being able to drop the act around each other means a lot.','They go back and forth about how much of the game they trust and how much is just nerves.'],
+    ['By the end, the two agree to keep checking in on each other, however the week goes.','{B} promises to tell {A} anything {B} hears, and the two leave feeling closer than before.']
+  ],[
+    '{A} and {B} admit they have each been faking being fine, and promise to be straight with each other.','{A} tells {B} how much it has helped to have one person in the house who does not feel like a game move.'
+  ]);
+  H('gym-workout',[
+    ['{A} and {B} work out together {loc}, with {A} pushing for a new personal best and {B} spotting.','{A} and {B} hit the gym {loc} and trade tips on how to stay strong for the next physical competition.'],
+    ['Between sets they talk about how the house food is affecting their energy and who they expect to be dangerous in the next challenge.','{B} jokes that {A} is already gloating about the next competition, and {A} shrugs that staying ready is the only thing {A.he} can control.']
+  ],[
+    '{A} and {B} spot each other through a few sets and compare who looks most prepared for the next competition.','{A} and {B} talk about which competitions favor strength and which favor memory, and whether either of them is secretly dreading a puzzle.'
+  ]);
+  H('late-snack',[
+    ['{A} and {B} are both still awake {loc}, eating cereal and talking quietly while the rest of the house sleeps.','{A} and {B} meet {loc} for a late-night snack, neither one able to switch {A.his} mind off.'],
+    ['{A} says {A.he} cannot stop replaying the day, and {B} admits {B.he} has been staring at the ceiling for an hour.','They talk about the people they miss and what they will order first when they get out.']
+  ],[
+    '{A} and {B} snack on cereal at an absurd hour and compare the weirdest dreams either of them has had in the house.','{A} and {B} raid the pantry for whatever is left and talk about how strange it is to never know what time it is.'
+  ]);
+  H('missing-home',[
+    ['{A} and {B} sit {loc} and talk about what each of them misses most about home.','{A} confides in {B} {loc} that the house has been weighing on {A.him} lately and that {A.he} is homesick.'],
+    ['{A} describes {A.house} and says that is the first thing {A.he} thinks about when {A.he} cannot sleep, and {B} shares what {B.he} misses most about {B.house}.','{B} says hearing {A} talk about home makes it easier to feel a little less alone in the house.'],
+    ['They end up promising to remind each other why they came in whenever it gets hard.']
+  ],[
+    '{A} and {B} talk about what they miss most about home, and {A} gets quiet describing {A.house}.','{A} admits the nights are the hardest part and {B} says the same, which leads them to share what they miss.'
+  ]);
+  H('show-talk',[
+    ['{A} and {B} argue {loc} about the best show of all time and who they would pick to be stuck in a house with.','{A} and {B} spend a while {loc} debating TV shows, the worst movies they have seen and what they would binge first when they get out.'],
+    ['{B} swears {A} has terrible taste, and {A} shrugs that arguing is the best entertainment the house offers.','They realize they have the same guilty pleasure and promise to watch it together if they both make it out.']
+  ],[
+    '{A} and {B} argue over which show was ruined by its ending and which one they would sit through again.','{A} and {B} spend a few minutes trading favorite movies and the lines they know by heart.'
+  ]);
+  H('chores',[
+    ['{A} confronts {B} {loc} about the dishes, saying {A.he} has washed the same pan three days in a row.','{A} brings up the chore chart with {B} {loc}, complaining that the work is never split evenly.'],
+    ['{B} says {B.he} has been doing more than {A} realizes, and the two trade pointed comments about who actually cleans around here.','The talk stays short of a fight, but neither of them backs down.']
+  ],null);
+  H('card-game',[
+    ['{names} start a game of {game} {loc}, with the loser on the hook for dishes tonight.','{names} gather {loc} for {game}, trading trash talk and bargaining for dish duty.'],
+    ['{A} gets caught bluffing early, and {B} calls it out loudly as the group teases {A} for the rest of the hand.','The game turns into a running joke about who cheats, and everyone swears they are not playing for anything but dishes.','The mood stays light, and the conversation drifts from the cards to what everyone misses from home.']
+  ]);
+  H('pool-group',[
+    ['{names} spend the afternoon {loc}, with the group sunbathing, splashing around and teasing each other.','A big group of {countw} — {names} — takes over {place} for a long stretch of swimming and sunbathing.'],
+    ['{A} organizes a cannonball contest and {B} declares {B.him} the judge, with the loudest cheers going to whoever lands the biggest splash.','They talk about everything but the game for a while, mostly what they would be doing back home right now.']
+  ]);
+  H('group-dinner',[
+    ['{names} eat dinner together {loc}, with {A} dishing out plates and everyone pitching in with the cleanup.','The whole group of {countw} sits down {loc} for dinner, with {A} in charge of a not-so-fancy pot of {food}.'],
+    ['The conversation is mostly jokes and stories from before the show, with a few not-so-subtle glances at whoever has been sitting apart from the group.','{B} says the best part of the day is always this meal, and the rest agree before diving back into their plates.']
+  ]);
+  H('goofing-around',[
+    ['{A} and {B} come up with a silly plan {loc}, and spend a good stretch laughing about it.','{A} talks {B} into a dumb bit {loc}, and the two keep it going for the better part of an hour.'],
+    ['It turns into a running joke they plan to bring out again at dinner.','They agree it is the most fun either of them has had in days.']
+  ],[
+    '{A} and {B} come up with a dumb bit and agree to commit to it until someone catches on.','{A} and {B} start a harmless prank plan and swear each other to secrecy.'
+  ]);
+  H('getting-to-know',[
+    ['{A} and {B} realize they have lived in the same house for days without having a real conversation, so they sit down {loc} and start from the beginning.','{A} and {B} finally have an actual get-to-know-you talk {loc}, away from anything game-related.'],
+    ['{A} says {A.he} grew up {A.house}, and {B} describes {B.house}, and the two find out they have more in common than they thought.','They compare where they are from, what they do for a living and what they would be doing if they were not in the house.'],
+    ['By the end they agree they should have talked sooner.']
+  ]);
+  H('bedroom-night',[
+    ['{A} and {B} whisper {loc} long after lights-out, neither one able to sleep.','{A} wakes {B} up {loc} because {A.he} cannot sleep, and the two end up talking in the dark.'],
+    ['{A} says the house feels louder at night than during the day, and {B} admits {B.he} has been worrying about what the next few days will bring.','They talk about who they trust and who they are not sure about, and {B} says the best thing about {A} is that {A.he} does not make it feel like a game.']
+  ]);
+  H('hot-tub',[
+    ['{A} and {B} climb into the hot tub {loc} and stay there for a long stretch.','{A} and {B} relax {loc} for a while, talking about everything except the game.'],
+    ['They joke that it is the best part of the day, then run through a quick list of the people they would like to see go next.','The conversation drifts to what they would do if they won the money, and {A} says {A.he} would {A.dream}.']
+  ],[
+    '{A} and {B} trade the day\'s funniest moments and agree it is the best part of the week.'
+  ]);
+  H('topic-chat',[
+    ['{A} and {B} have a long conversation {loc} about {topic}, with {A} sharing a story {A.he} has been dying to tell.','{A} brings up {topic} {loc}, and {B} gets drawn in with a story of {B.his} own.'],
+    ['They trade opinions and end up laughing at how seriously they are both taking it.']
+  ],[
+    '{A} and {B} get onto {topic} and find out they have wildly different takes.'
+  ]);
+  H('interest-chat',[
+    ['{A} asks {B} {loc} how {B.he} got into {interest}, and {B} happily goes into the story.','{A} and {B} bond {loc} over {interest}, swapping stories about how they got started.'],
+    ['{B} says it is the thing that keeps {B.him} sane in the house, and {A} admits {A.he} wants to try it when {A.he} gets out.']
+  ]);
+  H('getting-ready',[
+    ['{A} and {B} get ready {loc}, trading makeup tips, outfit opinions and complaints about the one working mirror.','{A} and {B} crowd the mirror {loc}, joking about how long each of them takes to get ready.'],
+    ['They end up talking about who is dressing up for the HOH room and who they are trying to impress.']
+  ],[
+    '{A} and {B} compare outfits and swap hair products, with {B} insisting {A} borrow a shirt.'
+  ]);
+  H('laundry',[
+    ['{A} and {B} sort laundry {loc} and try to figure out who has been stealing socks.','{A} and {B} run into each other {loc} while doing laundry, and the chore turns into a half-hour chat.'],
+    ['They end up trading complaints about the house, from the water pressure to the missing towels.']
+  ],[
+    '{A} and {B} sort laundry and argue over whose shirt got shrunk.'
+  ]);
+  H('dance-party',[
+    ['{names} start an impromptu dance party {loc}, and the whole room joins in.','{A} puts on music {loc} and declares nobody is allowed to sit down, so {names} end up dancing together.'],
+    ['{B} does a dramatic dance solo that gets the whole group laughing, and it goes on until everyone is out of breath.']
+  ]);
+  H('storytime',[
+    ['{A} and {B} trade embarrassing stories {loc}, with {A} confessing that {A.he} once {A.embar}.','{A} tells {B} {loc} how {A.he} once {A.embar}, and {B} tries to top it.'],
+    ['{B} answers with a story of {B.his} own: {B.he} once {B.embar}, and they are both laughing too hard to continue.']
+  ],[
+    '{A} admits {A.he} once {A.embar}, and {B} answers with {B.his} own story.','{A} and {B} swap embarrassing stories, and {A} tells the one about {A.talent}.'
+  ]);
+  H('prize-dream',[
+    ['{A} and {B} talk {loc} about what they would do with the money, with {A} saying {A.he} would {A.dream}.','{A} asks {B} {loc} what {B.he} would actually do with the prize, and the answer surprises {A}.'],
+    ['{B} says {B.he} wants to {B.dream}, and {A} says hearing it makes the game feel more real.']
+  ],[
+    '{A} and {B} talk about what they would do with the money, and {A} says {A.he} wants to {A.dream}.','{A} says winning would mean {A.proud}, and {B} says the same about {B.proud}.'
+  ]);
+  H('snoring',[
+    ['{A} brings up a delicate subject with {B} {loc}: {B}\'s snoring kept {A} up all night.','{A} complains to {B} {loc} that {A.he} did not sleep at all because of the noise in the bedroom.'],
+    ['{B} is embarrassed and promises to sleep somewhere else, but the exchange leaves a bit of tension between them.']
+  ]);
+  H('would-you-rather',[
+    ['{names} play a round of "would you rather" {loc}, with {A} reading the questions and {B} arguing for the worst possible option.','{names} spend a stretch {loc} on a "would you rather" game that gets louder as the questions get worse.'],
+    ['The group splits over whether you would give up coffee or sunlight, and the argument carries on for a long time.']
+  ]);
+  H('cooking-fail',[
+    ['{A} and {B} attempt to cook {food} {loc}, and it goes badly enough that the smoke alarm threatens to go off.','{A} burns dinner {loc}, and {B} refuses to eat any of it.'],
+    ['They laugh it off and order the pantry to produce something edible, ending up with a plate of whatever is left.']
+  ],[
+    '{A} burns the {food} and {B} offers to fix it, making it worse.'
+  ]);
+  H('house-meeting-food',[
+    ['{names} argue {loc} about the food situation, with {A} accusing someone of eating the portion {A.he} was saving.','{A} calls a mini meeting {loc} about the food, since {A.he} is tired of finding the pantry empty.'],
+    ['{B} says everyone should be more careful about taking only their share, and the tension sticks around well after the meeting.']
+  ]);
+  H('rank-houseguests',[
+    ['{A} and {B} rank the house {loc}: funniest, messiest, best cook and most likely to cry on finale night.','{A} and {B} make awards for the rest of the HouseGuests {loc}, naming {X} as the one who would win a talent show.'],
+    ['They disagree about who deserves most dramatic, and laugh about who might vote for whom at the end.']
+  ]);
+  H('sunburn',[
+    ['{A} shows {B} {loc} how badly sunburned {A.he} is, and {B} cannot stop laughing.','{A} gets burned {loc} and asks {B} to apply aloe, which turns into a lot of teasing.'],
+    ['They joke that the sun is the only thing in the house that has stayed out of the game.']
+  ]);
+  H('proud-of-us',[
+    ['{A} and {B} talk {loc} about how far they have come, and {A} says {A.he} never expected to last this long.','{A} tells {B} {loc} that {A.he} is proud of how the two of them have handled the pressure.'],
+    ['They agree that having each other has been the best part of the house, and that they want to keep it that way.']
+  ]);
+  H('prank',[
+    ['{A} and {B} plan a prank {loc}, with the target being whoever walks in first.','{A} recruits {B} for a harmless prank {loc} and the two hide behind the door waiting.'],
+    ['It works better than either of them expected, and the victim takes it with a laugh.']
+  ]);
+  H('flirt-pool',[
+    ['{A} and {B} flirt {loc}, with {A} teasing {B} about staring and {B} not denying it.','{A} and {B} keep finding reasons to sit near each other {loc}, and there is plenty of teasing.'],
+    ['They both laugh it off, though neither is in a hurry to leave.','Nobody else seems to notice, or at least they are pretending not to.']
+  ]);
+  H('flirt-kitchen',[
+    ['{A} and {B} flirt {loc}, with {A} borrowing {B}\'s shirt and {B} offering to make a snack.','{A} and {B} share a long, playful conversation {loc}, with lots of laughing and not much game talk.'],
+    ['They both seem aware that the others are watching, and neither one is in a rush to end the conversation.']
+  ]);
+  H('crush-secret',[
+    ['{A} and {B} step away {loc} for a private talk about whatever it is that has been developing between them.','{A} pulls {B} aside {loc} and finally asks what the two of them are doing.'],
+    ['{B} says {B.he} likes {A} but is worried about how it would look in the game, and {A} says the same.','They agree to keep it low-key for now and see how things go, and promise to be honest with each other.']
+  ]);
+  H('gossip-annoying',[
+    ['{A} vents to {B} {loc} about {X}, who has been {gripe}.','{A} tells {B} {loc} that {X} is wearing on {A.him}, mostly because of {gripe}.'],
+    ['{B} agrees and adds that {X} has been the same with {B.him}, and the two decide to keep their distance for a while.','{B} suggests not saying anything yet, since {X} could end up being useful later in the week.']
+  ],[
+    '{A} unloads about {X}, who keeps {gripe}, and {B} offers to deal with it later.'
+  ]);
+  H('gossip-shady',[
+    ['{A} tells {B} {loc} that something feels off about {X}, pointing to {gripe2}.','{A} asks {B} {loc} whether {B.he} has noticed {X} acting strangely lately, citing {gripe2}.'],
+    ['{B} has noticed the same thing and says {B.he} will keep an eye on it before saying anything to {X}.','They agree to compare notes later in the week before deciding whether it matters.']
+  ],[
+    '{A} brings up {gripe2} and wonders out loud whether {X} can be trusted.'
+  ]);
+  H('gossip-nice',[
+    ['{A} tells {B} {loc} how much {A.he} likes {X}, calling {X} one of the most genuine people in the house.','{A} and {B} spend a while {loc} raving about {X}, who has been a bright spot in the house.'],
+    ['They agree {X} is someone they would want to work with, and talk about how to keep {X} in their circle.']
+  ],[
+    '{A} and {B} agree that {X} is someone they would trust in a pinch.'
+  ]);
+  H('petty-argument',[
+    ['{A} and {B} bicker {loc} over something small that has been building for days, and the conversation keeps getting more pointed.','{A} calls out {B} {loc} for a comment {A.he} took the wrong way, and {B} says {A} is overreacting.'],
+    ['Neither one apologizes, and the two split up with the issue unresolved.']
+  ]);
+  H('confront-trust',[
+    ['{A} confronts {B} {loc} about something {A.he} heard that {B} said, and asks to hear it directly from {B.him}.','{A} asks {B} {loc} whether {B} actually said what another HouseGuest is claiming.'],
+    ['{B} denies it and says someone is stirring the pot, but {A} is not fully convinced and the conversation ends coolly.']
+  ]);
+  H('big-blowup',[
+    ['A blowup erupts {loc} when {A} accuses the group of whispering behind {A.his} back, and {B} snaps back that nobody is out to get {A.him}.','{names} get into a loud argument {loc}, with {A} saying the whole house is sick of the whispering.'],
+    ['The rest try to calm things down, and the argument breaks up with nothing settled.']
+  ]);
+  H('apology',[
+    ['{A} apologizes to {B} {loc} for the way {A.he} acted earlier, saying it was stress and not personal.','{A} seeks out {B} {loc} to clear the air after a rough day, owning up to what {A.he} said.'],
+    ['{B} accepts it and admits {B.he} was feeling bad about it too, and the two hug.']
+  ]);
+  H('jealous',[
+    ['{A} tells {B} {loc} that it feels like {B} has been spending a lot of time with {X} lately and leaving {A.him} out.','{A} admits to {B} {loc} that {A.he} is jealous of how close {B} and {X} have gotten.'],
+    ['{B} insists nothing has changed, but the two leave the conversation still uneasy.']
+  ]);
+  H('rant-hot',[
+    ['{A} vents loudly {loc} about {X}, who has been {gripe}, saying {A.he} is one more comment away from blowing up.','{A} cannot hold it in anymore and rants about {X} {loc}, saying {X} has been {gripe}.'],
+    ['{B} listens and calms {A} down, then suggests saving the argument for when it can actually help the game.']
+  ]);
+
+  /* ===== highlights: the week's competition cycle and strategy ===== */
+  H('pre-noms-worry',[
+    ['{A} asks {B} {loc} whether {B.he} thinks {A.he} is safe this week, since {hoh} has not said a word about where {A.he} stands.','{A} is visibly nervous {loc} and presses {B} to be straight about whether {A.he} is on {hoh}\'s radar.'],
+    ['{B} says what {B.he} has heard is that {hoh} wants a bigger name on the block, though {B.he} admits nobody has actually confirmed anything.','{B} promises to listen for anything and report back, but warns {A} that {hoh} has been keeping the plans close.']
+  ],[
+    '{A} circles back to whether {hoh} could be coming after {A.him}, and {B} says the best thing to do is stay visible and stay friendly.'
+  ]);
+  H('hoh-room-plan',[
+    ['{A} brings {B} up to the HOH room and closes the door to walk through the plan for the week: {hn1} and {hn2} are the targets, and {A} wants to know whether {B} is comfortable with that.','{A} pulls {B} into the HOH room for a private talk about the nominations, saying {hn1} and {hn2} are the names {A.he} is leaning toward.'],
+    ['{B} says {hn1} is the bigger threat in comps but is worried that putting {hn2} up could stir up the friends {hn2} has, and {A} says that is a risk {A.he} is willing to take.','{B} agrees with the plan, but asks {A} to make sure {B} is not left exposed if the vote goes sideways.','{A} says the main thing is keeping the target off the people who matter most to the house, and {B} points out how many people have been lining up to pitch their own case.'],
+    ['{A} asks {B} to keep it quiet until the ceremony, and {B} says the plan stays between the two of them.']
+  ],[
+    '{A} runs the nomination plan by {B} again, and {B} says it is a clean play.'
+  ]);
+  H('hoh-cam-pre',[
+    ['{A} sits alone in the HOH room and goes over the week out loud: {A.he} is leaning toward putting up {hn1} and {hn2}, but the power of veto is the wildcard.','Alone in the HOH room, {A} weighs the nominations out loud, saying it is the first time {A.he} has felt the pressure of the decision.'],
+    ['{A} says whoever goes up needs to be a name nobody will protect too loudly, and that making a deal with the wrong person could cost {A.him} a week.']
+  ]);
+  H('hoh-explains',[
+    ['{A} calls {B} aside {loc} to explain the nomination, telling {B} it is nothing personal and that {A.he} needed to put up a name that made sense to the house.','{A} sits {B} down {loc} before the ceremony and tells {B} that {B.he} is going on the block, framing it as a numbers move.'],
+    ['{B} takes it quietly, then asks whether {A} will be gunning for the replacement nominee and what the plan is if the veto is used.','{B} says {B.he} thought the two of them had an understanding, and {A} replies that this is the only way {A.he} sees it working.','{A} promises {B} is not the real target and that {B.he} should stay calm, but {B} does not look convinced.'],
+    ['{B} leaves the conversation planning to campaign hard to anyone willing to listen.']
+  ],[
+    '{A} reminds {B} one last time that this is a game move and not personal.'
+  ]);
+  H('nominee-reacts',[
+    ['{A} breaks down {loc} after being nominated, and {B} sits with {A.him} trying to talk {A.him} down.','{A} vents to {B} {loc} about being on the block, saying {A.he} did not see it coming.'],
+    ['{B} says the first thing to do is figure out who is actually safe and start counting votes, and tells {A} to stay positive and keep playing for the veto.','{B} points out that nominees have come back from worse, and that the vote is still days away.'],
+    ['{A} pulls it together by the end and says {A.he} will fight for the veto.']
+  ],[
+    '{A} says the plan is to win the veto and make sure nobody forgets who {A.he} has been loyal to.'
+  ]);
+  H('nominee-blowup',[
+    ['{B} confronts {A} {loc} about the nomination, saying {B.he} thought the two of them were safe with each other.','{B} corners {A} {loc} the moment the ceremony ends, upset about being on the block.'],
+    ['{A} stays calm and says the decision is final, but {B} fires back that {A} is making a mistake and that {B.he} will remember who stood by {B.him} when the week is over.','The conversation gets louder before {A} tells {B} to take a walk and cool off.']
+  ]);
+  H('noms-speculate',[
+    ['With nominations scheduled for tonight, {A} and {B} spend a stretch {loc} guessing who {hoh} will put up, running through who {hoh} has been closest to and who {hoh} has had issues with.','{A} and {B} talk about the nominations coming tonight, with {A} predicting {hoh} will go after the biggest competition threat in the house.'],
+    ['{B} says the safest thing is to avoid being seen near anyone {hoh} dislikes, and {A} says {A.he} is already doing that.','They agree that no matter who goes up, the veto will decide everything, and that {A.he} and {B.he} should be ready to play for it.']
+  ]);
+  H('veto-pre',[
+    ['{A} and {B} talk through the veto players ({pp}) {loc} and figure out who is most likely to win it, with {A} saying the real question is whether the winner would use it.','{A} and {B} read the veto field of {pp} {loc}, arguing about who has the best chance and whether it is worth worrying about at all.'],
+    ['{B} points out that a veto used on {n1} would put the house right back where it started, with {hoh} choosing a replacement.','They agree the best case is one of their friends winning it, and talk through who could be approached to put in a good word.']
+  ]);
+  H('veto-day-morning',[
+    ['{names} wake up to the news that the veto competition is tonight and spend the morning {loc} trading nerves, rumors about what the competition will be and bets on who wins.','The house spends the morning {loc} on veto nerves, with {A} predicting a physical competition and {B} insisting it will be a memory game.'],
+    ['{A} reminds the group that whoever wins controls the week, and the room goes quiet for a moment before the jokes start up again.']
+  ]);
+  H('veto-day-ready',[
+    ['{names} gather {loc} before the veto players are called, with {A} trying to calm the nerves of the players and {B} stretching.','{names} spend the early evening {loc} getting ready for the veto competition, with {A} offering last-minute advice to anyone who will listen.']
+  ]);
+  H('nominee-asks-pov',[
+    ['{B} approaches {A} {loc} after the win and asks for a straight answer on whether {A} will use the veto, reminding {A} of everything {B} has done for {A.him} so far.','{B} makes the case to {A} {loc}, saying {B.he} should be the one coming off the block and that {A} will not regret it.'],
+    ['{A} says {A.he} has not made a final decision and wants to hear what {hoh} is planning before committing to anything.','{A} thanks {B} for the pitch but says {A.he} needs to think about what happens to {A.his} own game if the veto is used.'],
+    ['{B} leaves feeling like nothing was really promised.']
+  ],[
+    '{B} goes back to ask {A} one more time for a decision, and {A} says it will come before the ceremony.'
+  ]);
+  H('pov-hoh-negotiate',[
+    ['{A} and {B} meet {loc} to talk through the veto, with {A} wanting to know who {B} would put up if the veto is used.','{B} tries to persuade {A} {loc} to leave the nominations as they are, and {A} says {A.he} needs to see the benefit.'],
+    ['{A} says {A.he} is willing to keep the nominations the same only if {B} promises to protect {A.him} for the rest of the week, and {B} agrees.','{B} says the replacement would be someone from the other side of the house, and {A} says that is something {A.he} can work with.'],
+    ['They shake on it, though each keeps a backup plan in mind.']
+  ]);
+  H('pov-cam',[
+    ['Fresh off the veto win, {A} tells the cameras {A.he} is relieved to be safe and is thinking hard about whether to use it.','{A} is in the bedroom going over the options after winning the veto, saying the decision will shape the rest of the season.'],
+    ['{A} says people have been lining up all night to ask for favors, and that it is hard to pick between friendship and game.']
+  ]);
+  H('post-ceremony',[
+    ['{A} and {B} reflect {loc} on the veto ceremony, with {A} saying the decision {A.he} saw was not the one {A.he} predicted.','{A} and {B} pick apart the veto ceremony {loc}, deciding whether it changes the numbers for the week.'],
+    ['{B} says it shifts the vote counts and that whoever is on the block now has {A.his} and {B.his} full attention.','They agree to talk to the rest of the house about where the votes stand before the eviction.']
+  ]);
+  H('repl-reacts',[
+    ['{A} has a rough time {loc} after being named the replacement nominee, and {B} tries to comfort {A.him}.','{A} vents to {B} {loc} about being the replacement, saying {A.he} was supposed to be safe this week.'],
+    ['{B} says {A.he} is not going to let {A} go without a fight and that the two of them will work on getting the votes.']
+  ]);
+  H('campaign-early',[
+    ['{A} starts campaigning to {B} {loc}, laying out why {A.he} should be the one who stays and what {A.he} could offer {B} in return. {pledge}.','{A} makes an early pitch to {B} {loc}, saying {A.he} has been loyal to {B} from the beginning. {pledge}.'],
+    ['{A} walks away unsure if it was a real commitment or just kindness.']
+  ],[
+    '{A} makes one more pitch to {B}, and {B} says {B.he} needs to see where the votes land before saying anything.'
+  ]);
+  H('vote-count',[
+    ['{A} and {B} count votes {loc}, and they think the numbers are on {goer}\'s side, with a {tally} split looking likely.','{A} and {B} run through the vote {loc}, agreeing it looks like a {tally} vote with {goer} on the wrong side of it.','{A} and {B} count heads {loc}, and neither of them can find the votes to save {goer}.'],
+    ['{B} says the one thing that could change it is a last-minute flip from {stayer}\'s camp, and {A} says it is worth keeping an eye on.']
+  ],[
+    '{A} and {B} run the count one more time, and the answer is the same.'
+  ]);
+  H('vote-intent',[
+    ['{A} tells {B} {loc} that {A.he} plans to vote for {vt}, saying the decision was an easy one.','{A} and {B} talk about the vote {loc}, with {A} saying {vt} is {A.his} choice and has been all week.'],
+    ['{B} says {B.he} wants to know who else is on board so there are no surprises on Thursday.','{B} asks whether anyone has approached {A} about a flip, and {A} says nobody has.']
+  ]);
+  H('alliance-meet',[
+    ['{names} of {ally} meet {loc} to talk through the week, with {A} asking everyone to confirm who they are voting for before the ceremony.','{ally} (made up of {names}) meet {loc}, with {A} running the meeting and asking for a status report from each member.'],
+    ['{B} says the group has to stay disciplined and not let outside conversations pull anyone away, and {A} points out that a lot of people are trying to get in the group\'s ear.','They go through the nominations, and the group agrees to stay together and not let any one member get picked off.'],
+    ['They end by reaffirming their loyalty to each other, though not everyone sounds equally sure.']
+  ]);
+  H('alliance-hang',[
+    ['{names} of {ally} spend the afternoon {loc}, mostly joking around and keeping up the appearance that nothing has changed.','{ally} hang out {loc}, with {A} saying this is the group that is going to the end.'],
+    ['Every so often the conversation drifts toward the game, but the group keeps it light.']
+  ]);
+  H('alliance-protect',[
+    ['{A} tells {B} and {C} of {ally} {loc} that {A.he} needs to know where the group stands, since {A.he} is on the block this week.','{A} pleads {A.his} case to {B} and {C} {loc}, asking for a commitment from {ally} before the vote.'],
+    ['{B} and {C} reassure {A} that {A.he} has the group\'s support, though {C} later says {C.he} wants to see where the numbers are before promising anything.']
+  ]);
+  H('alliance-hoh-friction',[
+    ['{A} confronts {B} {loc} about the nomination, saying {A.he} thought {ally} was supposed to be safe from the block.','{A} tells {B} {loc} that putting {A.him} up is a violation of what {ally} stands for.'],
+    ['{B} says {B.he} had to do it for the sake of the game and that {A.he} was not the real target, but {A} says {A.he} will remember it.']
+  ]);
+  H('nominees-together',[
+    ['{A} and {B} are both on the block, and spend time {loc} figuring out who can be trusted and how to get the votes, with {A} saying neither one of them will win by fighting each other.','{A} and {B}, who share the block this week, meet {loc} to talk about how to stay in the house.'],
+    ['They agree to split up the house and campaign to different people, and promise each other that whichever one stays will not hold a grudge.']
+  ]);
+  H('rumor-mill',[
+    ['A group of {countw}, including {names}, trade rumors {loc} about who is on the outs with {hoh}, who has been talking to whom and what might happen at the vote.','{names} swap rumors {loc} about the week, with {A} claiming {A.he} heard {X} is the real target.'],
+    ['Nobody can confirm anything, but the talk leaves a few of them looking over their shoulders.']
+  ]);
+  H('endgame',[
+    ['{A} and {B} start talking about the end game {loc}, discussing who they could beat in a final two and who would have the jury votes.','{A} and {B} lay out their plans for the final stretch {loc}, with {A} saying the cut has to come from the people who could win.'],
+    ['{B} says the bigger issue is that everyone in the house knows what is coming, and it is time to make moves.']
+  ]);
+  H('jury-talk',[
+    ['{A} and {B} talk about the jury {loc}, wondering who will be bitter and who will vote on gameplay.','{A} and {B} debate how the jury will see the game {loc}, with {A} saying the first evictees will not be forgiving.'],
+    ['They agree the best thing to do is be honest with everyone before they leave.']
+  ]);
+  H('plan-hoh',[
+    ['{A} and {B} plan what to do if one of them wins HOH next week, with {A} saying {X} is the first name that comes to mind.','{A} and {B} map out their HOH plans {loc}, with {A} arguing for going after a threat and {B} pushing for a quieter route.'],
+    ['They settle on keeping their options open and talking again after the next competition.']
+  ]);
+  H('hoh-safe-friend',[
+    ['{A} tells {B} {loc} that {B.he} is safe this week, and that {A.he} is putting up {hn1} and {hn2} instead.','{A} reassures {B} {loc} that the nominations will not affect the two of them.'],
+    ['{B} says thank you, and promises to keep it to {B.him}.']
+  ]);
+  H('prev-evict-react',[
+    ['{names} talk about {out}\'s eviction {loc}, with {A} saying {A.he} did not expect it to go the way it did.','{names} discuss the aftermath of {out}\'s eviction {loc}, and wonder how it changes the vote counts and the alliances in the house.'],
+    ['The conversation turns to who the next target might be, and {B} looks uneasy.']
+  ]);
+  H('new-hoh-reaction',[
+    ['{names} react to {hoh} winning HOH {loc}, going back and forth about who is safe and who is on {hoh}\'s radar.','Now that {hoh} has won, {names} talk about what it means {loc}.'],
+    ['{A} says the best bet is to stay close to {hoh} and avoid causing trouble, and {B} agrees.']
+  ]);
+  H('hoh-celebrates',[
+    ['{A} shows {B} around the HOH room, laughing about the photos and the letters from home.','{A} takes {B} on a tour of the HOH room {loc} and shows off the prize basket.'],
+    ['{B} says the room is nicer than anything in the house, and {A} says {A.he} plans to enjoy it for the week.']
+  ]);
+  H('vote-confront',[
+    ['{A} confronts {B} {loc} about the way {B.he} voted last week, wanting to know why {B} turned on {out}.','{A} brings up the vote with {B} {loc}, asking why {B.he} did not tell {A.him} what was coming.'],
+    ['{B} says {B.he} did what was best for {B.his} own game and that it was not personal.']
+  ]);
+  H('vote-thanks',[
+    ['{A} thanks {B} {loc} for sticking with the group on the vote that sent {out} out of the house.','{A} and {B} reflect {loc} on the vote that sent {out} home, agreeing it was the right call.'],
+    ['They agree to keep the alliance tight going into next week.']
+  ]);
+  H('returnee-back',[
+    ['{names} discuss {returnee}\'s return {loc}, with {A} wondering how {returnee} will play after coming back.','{names} talk about {returnee} being back {loc}, and a few of them worry about what {returnee} knows.'],
+    ['They agree the first priority is working out who {returnee} will go after.']
+  ]);
+  H('returnee-cam',[
+    ['{A} tells the cameras {A.he} cannot believe {A.he} is back in the house, and that {A.he} plans to play differently the second time around.','{A} says returning to the game is a second chance and that {A.he} has a clear idea of who got {A.him} out.']
+  ]);
+  H('toad-complain',[
+    ['{names} complain {loc} about the Ve-Toad costumes, with {A} saying the toad outfit is the worst part of the week.','{A} grumbles {loc} that the toad costume is humiliating, and the group laughs.'],
+    ['They joke about a toad revolt, and {B} says nobody is allowed to forget this when the money is on the line.']
+  ]);
+  H('hex-aftermath',[
+    ['{names} go over what happened with the Hex last time, still unsure what to make of {hexuser}\'s decision.','{names} replay {hexuser}\'s use of the Hex {loc} and what it means for the rest of the season.']
+  ]);
+  H('self-evict-react',[
+    ['{names} talk about {selfev} walking out of the house {loc}, with {A} saying {A.he} never expected it.','{names} react {loc} to {selfev}\'s departure and how it changes the game.']
+  ]);
+  H('entry-newbie',[
+    ['{names} question {entrant} {loc} about how {entrant} got into the house so late.','{A} asks {entrant} {loc} what it was like to walk in as the last HouseGuest.']
+  ]);
+  H('bracelet-chat',[
+    ['{names} talk about who got a Friendship Bracelet {loc}, with {A} wondering what it means for the group.','{names} compare Friendship Bracelets {loc}, with {A} wanting to know who got one and why.']
+  ]);
+  H('temp-react',[
+    ['{names} talk through the Temptation Competition {loc}, with {A} saying {tempwin} winning immunity changes the week.','{names} react {loc} to the Temptation Competition, with {A} saying {temploser} finishing last means {temploser} is the third nominee.']
+  ]);
+  H('firstpress-cam',[
+    ['{A} tells the cameras {A.he} took the $25,000 and is not sure how {A.he} feels about it.']
+  ]);
+  H('den-cam',[
+    ['{A} tells the cameras about the Den of Temptation and what {A.he} chose.']
+  ]);
+  H('tree-cam',[
+    ['{A} talks to the cameras about what {A.he} won from the Tree of Temptation.']
+  ]);
+  H('cam-hoh-post',[
+    ['{A} tells the cameras {A.he} nominated {n1} and {n2}, and that the plan is to keep the target hidden.']
+  ]);
+  H('cam-nominee',[
+    ['{A} tells the cameras what being a nominee feels like and how {A.he} plans to win the veto.']
+  ]);
+  H('cam-eviction-nerves',[
+    ['{A} talks to the cameras on eviction day, saying {A.he} is nervous about the vote.']
+  ]);
+  H('cam-temp',[
+    ['{A} tells the cameras {A.he} finished last in the Temptation Competition and is now a nominee.']
+  ]);
+
+  /* ===== highlights: strategy circles, drama and threads ===== */
+  H('target-debate',[
+    ['{names} debate {loc} whether {X} or {Y} should be the target if the chance comes, with {A} arguing {X} is the bigger competition threat and {B} saying {Y} is the one with the stronger social game.','A small group of {countw} — {names} — weighs {X} against {Y} as a long-term target {loc}, ending up split over which one is more dangerous at the end.'],
+    ['{B} points out that going after either one would need the numbers, and the group agrees to hold off until they see who wins HOH.','{A} says the group should not wait too long, because whoever gets the first move will decide the order.']
+  ],['{A} brings up {X} versus {Y} as a target and says the answer will depend on who is still around in two weeks.']);
+  H('loyalty-or-move',[
+    ['{names} of {ally} talk {loc} about whether {X} can still be trusted, with {A} saying {X} has been hard to read lately.','{A} raises doubts about {X} to {rest} {loc}, suggesting {X} may be working with people outside {ally}.'],
+    ['The group agrees to keep an eye on {X} but not to cut ties yet, though {B} says it might be time to make a move before {X} does.']
+  ]);
+  H('final-two-talk',[
+    ['{A} and {B} have the final two conversation {loc}, with {A} asking {B} to confirm the two of them are taking each other to the end.','{A} and {B} talk {loc} about what a final two between them would look like, and who would have the better case to the jury.'],
+    ['{B} says {B.he} has not made that deal with anyone else and means it, though {A} notes everyone says the same thing.','They shake on it, and agree that if either of them gets a better offer, they have to say so first.']
+  ],['{A} asks {B} whether the final two deal is real, and {B} swears it is.']);
+  H('who-is-loyal',[
+    ['{names} go around {loc} on who is actually loyal in the house, with {A} saying {X} and {Y} are the two {A.he} would trust the least.','{names} have a frank talk {loc} about who has been the most reliable, and who has been playing both sides.'],
+    ['They disagree about {X}, and the conversation ends with a list of names to watch.']
+  ]);
+  H('jury-talk-long',[
+    ['{names} talk {loc} about how the jury will vote, and who in the house has the best chance of getting votes.','{names} spend a long stretch {loc} on the jury, with {A} saying the first few evictees will be the hardest to win over.'],
+    ['{B} says the best approach is to be honest about every move and not leave anyone feeling blindsided.']
+  ]);
+  H('comp-recap-hoh',[
+    ['{names} go back over the {hohcomp} competition {loc}, with {A} saying {hoh} won because {hoh} was prepared and the rest of the house was not.','{names} replay the {hohcomp} competition {loc}, with a few of them second-guessing where they went wrong.'],
+    ['They agree the result changes the house, and that everyone needs to figure out where {hoh} stands.']
+  ]);
+  H('comp-recap-pov',[
+    ['{names} break down the {povcomp} competition {loc}, with {A} saying {pov} had the edge from the start.','{names} replay the {povcomp} competition {loc} and talk about what {pov} winning means for the week.']
+  ]);
+  H('info-trade',[
+    ['{A} and {B} compare notes {loc} on what {X} has been telling each of them, and realize {X} has been giving them two different stories.','{A} tells {B} {loc} what {X} said about {B}, and {B} says {B.he} heard something different.'],
+    ['They agree to stay quiet and see how long {X} keeps it up.']
+  ]);
+  H('manipulation-pitch',[
+    ['{A} tries to steer {B} {loc} toward a plan {A.he} has been shaping all week, framing it as {B}\'s idea.','{A} pitches {B} {loc} on a new target, making it sound like the only safe option.'],
+    ['{B} says {B.he} will think about it but is wary of how convenient it is.']
+  ]);
+  H('suspicion-vent',[
+    ['{A} vents to {B} and {C} {loc} about {rc}, saying the more {A.he} thinks about it the less it adds up.','{A} unloads on {B} and {C} {loc} about {rc}, worried it is a sign someone is working against {A.him}.'],
+    ['{B} says to wait for more information before reacting.']
+  ]);
+  H('plan-checkin',[
+    ['{A} and {B} catch up {loc} about {rc}, comparing who still has the same plan and who seems to be wavering.','{A} follows up with {B} {loc} on {rc}, asking whether anything has changed.'],
+    ['{B} says nothing has changed, and they leave the plan as it is.']
+  ]);
+  H('strategic-mistake',[
+    ['{A} confesses to {B} {loc} that {A.he} said something to {X} that {A.he} should not have.','{A} admits to {B} {loc} that {A.he} slipped up in a conversation with {X}, and needs help damage-controlling.'],
+    ['{B} says the best fix is to get ahead of it and tell the group before it spreads.']
+  ]);
+  H('numbers-count',[
+    ['{names} count votes {loc}, and they think {noms} will not have enough to flip the house and expect {goer} to go.','{names} go through the numbers {loc} with {noms} on the block, and the count looks tough for the nominees.'],
+    ['{A} says the only way it changes is if someone breaks ranks.']
+  ]);
+  H('backup-plan',[
+    ['{names} meet in the HOH room to build a backup plan in case the veto is used, with {A} saying the replacement should be someone who will not fight back.','In the HOH room, {names} work through a backup plan for the veto, weighing who could be named if {n1} comes off.'],
+    ['{B} suggests a name, and {A} says {A.he} will decide once the veto is played.']
+  ]);
+  H('campaign-group',[
+    ['{A} pleads {A.his} case to {rest} {loc}, saying the house needs to keep {A.him} and listing everything {A.he} has done for each of them.','{A} works the room {loc}, asking {rest} where they stand on the vote.'],
+    ['Nobody gives a firm answer, and {A} leaves unsure.']
+  ]);
+  H('bloc-meeting',[
+    ['{names} meet {loc} to lock in the vote, with {A} saying the group has the numbers if everyone sticks to the plan.','{names} get together {loc} to confirm they are on the same page for the eviction vote.'],
+    ['Everyone confirms, and they agree not to talk about it with anyone outside the group.']
+  ]);
+  H('hoh-room-hangout',[
+    ['{names} pile into the HOH room, laughing at the photos and dividing up the HOH snacks.','{A} invites {rest} up to the HOH room, and the group spends a while there joking around.']
+  ]);
+  H('nom-confrontation',[
+    ['{B} goes up to {A} {loc} and asks why {B.he} was nominated, and the talk quickly turns tense.','{B} confronts {A} {loc} about the nomination, saying {A.he} had no right to put {B.him} up.'],
+    ['{A} says it was not personal, but {B} says it feels pretty personal from where {B.he} is standing.']
+  ]);
+  H('rumor-confront',[
+    ['{A} confronts {B} {loc} about something {X} told {A.him} that {B} said, and {B} denies it.','{A} brings up what {X} told {A.him} about {B} {loc} and asks for an explanation.'],
+    ['{B} says {X} is lying, and the conversation ends without anyone being convinced.']
+  ]);
+  H('behind-the-back',[
+    ['{A} confronts {B} {loc} about comments {B} made behind {A.his} back, and {B} gets defensive.','{A} tells {B} {loc} that {A.he} heard what {B} was saying about {A.him}.'],
+    ['They trade accusations, and the talk ends with both of them stewing.']
+  ]);
+  H('alliance-argument',[
+    ['{names} of {ally} argue {loc} over how to vote, with {A} saying {B} is not committed and {B} insisting the plan is flawed.','{ally} members {names} have a disagreement {loc} about the vote, and nobody gives ground.'],
+    ['{C} tries to mediate but ends up frustrated too.']
+  ]);
+  H('comp-fight',[
+    ['{names} argue {loc} about the competition, with {A} accusing {B} of not trying.','{A} and {B} snap at each other {loc} over how the last competition went.']
+  ]);
+  H('passive-aggressive',[
+    ['{names} trade passive-aggressive comments {loc}, with {A} saying {A.he} noticed people have not been doing their share.','{A} makes a pointed remark {loc} about people who do not pitch in, and the room gets quiet.']
+  ]);
+  H('vent-long',[
+    ['{A} vents to {B} {loc} for a good while about {X}, listing everything {X} has done to wear {A.him} down.','{A} unloads on {B} {loc} about {X}, who has been {gripe}.'],
+    ['{B} listens and agrees, and suggests being patient until the right moment comes.']
+  ],['{A} comes back to {X}, and {B} says it may be time to decide what to do about it.']);
+  H('you-have-changed',[
+    ['{A} tells {B} {loc} that {B.he} has changed since the start of the game, and {B} says that is what happens when the stakes go up.','{A} and {B} have a frank talk {loc} about how the friendship has shifted.'],
+    ['Neither one gives much ground.']
+  ]);
+  H('house-fight-noms',[
+    ['A large argument breaks out {loc} over the nominations, with {A} and {B} leading the shouting and a big part of the house caught in the middle.','The house splits {loc} over the nominations, with {names} all weighing in.'],
+    ['It takes a while for the room to calm down.']
+  ]);
+  H('house-meeting',[
+    ['{A} calls a house meeting {loc} to address how things have been going, and the group airs complaints about the chores, the noise and the tension.','The house gathers {loc} for a meeting about the mood in the house.'],
+    ['Some of the complaints are settled, others are not.']
+  ]);
+  H('argument-makeup',[
+    ['{A} and {B} patch things up {loc} after {rc}, each admitting {A.he}/{B.he} was partly at fault.'.replace('{A.he}/{B.he}','they were'),'{A} approaches {B} {loc} to clear the air about {rc}, and {B} says {B.he} is ready to move on.'],
+    ['They hug it out.']
+  ]);
+  H('argument-cold',[
+    ['{A} and {B} avoid each other {loc} after {rc}, and the cold atmosphere is noticeable to everyone around.','{A} tells {B} {loc} that {A.he} is not ready to talk about {rc}.']
+  ]);
+  H('rumor-resolved',[
+    ['{A} and {B} clear up the confusion {loc} about {rc} after checking with a few people.','{A} reports back to {B} {loc} that {rc} was a misunderstanding.']
+  ]);
+  H('rumor-worse',[
+    ['{A} tells {B} {loc} that {rc} keeps getting worse the more {A.he} digs.','{A} and {B} talk {loc} about {rc}, and the more they compare notes, the less they trust each other\'s sources.']
+  ]);
+  H('secret-checkin',[
+    ['{A} checks in with {B} {loc} about {rc}, and {B} says {B.he} appreciates {A} being there.']
+  ]);
+  H('cold-shoulder',[
+    ['{C} notices {A} and {B} not speaking and asks {A} {loc} what is going on, and {A} says {A.he} would rather not talk about it.','{A} and {C} talk {loc} about the tension between {A} and {B}.']
+  ]);
+  H('friendship-grows',[
+    ['{A} tells {B} {loc} that {A.he} did not expect to become close with {B.him}, and {B} says the feeling is mutual.','{A} and {B} talk {loc} about how much closer they have become since the start of the game.'],
+    ['They agree to look out for each other.']
+  ]);
+  H('friendship-drifts',[
+    ['{A} and {B} have an awkward talk {loc} about the way they have grown apart.','{A} asks {B} {loc} whether something has changed between them, and {B} gives a vague answer.']
+  ]);
+  H('showmance-friends',[
+    ['{names} tease {anchorName} {loc} about the connection with {X}.'.replace('{anchorName}','{A}'),'{A}\'s friends ask {A.him} {loc} what is going on with {X}, and {A} says it is nothing serious.']
+  ]);
+  H('house-speculation',[
+    ['{names} speculate {loc} about who {hoh} will nominate, with {A} guessing {hoh} will go after the biggest threat.','{names} trade guesses {loc} about {hoh}\'s plans for the week.']
+  ]);
+  H('house-nom-reaction',[
+    ['{names} react {loc} to the nominations of {noms}, with {A} saying it was not the choice {A.he} expected.','{names} talk about {n1} and {n2} being on the block {loc} and what it means for the week.']
+  ]);
+  H('house-pov-watch',[
+    ['{names} go over {pov}\'s veto win {loc}, with {A} wondering whether {pov} will use it.','{names} talk {loc} about whether {pov} will use the veto and what it will mean for the nominees.']
+  ]);
+  H('eviction-eve-chatter',[
+    ['{names} talk {loc} about the eviction coming up, with {A} saying {A.he} is sure {goer} is the one going.','{names} spend the evening {loc} speculating about the vote.']
+  ]);
+  H('gossip-circle',[
+    ['{names} swap gossip {loc} about {X}, with {A} saying {X} has been acting strange.','A group of {countw} trades gossip {loc} about what {X} has been up to.']
+  ]);
+  H('three-way-talk',[
+    ['{A}, {B} and {C} talk {loc} about {X}, with {A} saying {X} seems like someone who cannot be trusted.','{A}, {B} and {C} huddle {loc} to talk about {X} and what to do about {X.him}.'.replace('{X.him}','{X}')]
+  ]);
+  H('alliance-big-meeting',[
+    ['{names} of {ally} meet {loc} for a big check-in, with {A} asking each member to confirm they are staying loyal.','{ally} holds a meeting {loc} to talk about the next few weeks.'],
+    ['Everyone pledges loyalty, though a couple of members seem hesitant.']
+  ]);
+  H('goodbye-eve',[
+    ['The house spends the evening {loc} saying early goodbyes to the nominees, with {A} promising to stay in touch after the show.']
+  ]);
+
+  /* ===== highlights: diary-room style cams, personal talks, big social moments ===== */
+  H('cam-mood',[
+    ['{A} tells the cameras {A.he} is having a hard day, saying {A.he} misses {A.sib} and could use a familiar voice.','{A} sits {loc} and talks to the cameras about how tired {A.he} is of being "on" every hour of the day.','{A} confides to the cameras that the house wears on {A.him}, and that thinking about {A.proud} is what keeps {A.him} going.']
+  ]);
+  H('cam-paranoid',[
+    ['{A} tells the cameras {A.he} thinks something is going on behind {A.his} back, pointing to {gripe2}.','{A} says {loc} that people keep stopping their conversations when {A.he} walks in, and {A.he} cannot tell if it is nerves or real.']
+  ]);
+  H('cam-late',[
+    ['{A} is up late {loc} talking to the cameras about how strange the house is at night, and how {A.he} cannot stop thinking about the week.','Awake long after everyone else, {A} tells the cameras {A.he} is trying to figure out who {A.he} can truly trust.']
+  ]);
+  H('cam-strategy',[
+    ['{A} lays out the state of {A.his} game to the cameras: a handful of people {A.he} trusts, a handful {A.he} cannot read, and one {A.he} is sure is coming for {A.him}.','{A} runs through {A.his} options for the week to the cameras, saying {A.he} needs to decide who is worth keeping close.']
+  ]);
+  H('cam-annoyed',[
+    ['{A} tells the cameras {X} is wearing on {A.him}, and that {A.he} is running out of patience with {X}\'s habit of {gripe}.','{A} says to the cameras that {X} has become hard to be around lately.']
+  ]);
+  H('cam-praise',[
+    ['{A} tells the cameras {A.he} is glad to have met {X}, calling {X} one of the best people {A.he} has met in a long time.']
+  ]);
+  H('cam-showmance',[
+    ['{A} tells the cameras {A.he} is falling for someone in the house and has no idea what to do about it.']
+  ]);
+  H('first-real-chat',[
+    ['{A} and {B} finally sit down {loc} for a real conversation, with {A} describing growing up with {A.sib} and {B} talking about {B.house}.','{A} and {B} spend a while {loc} getting to know each other, trading stories about home and what they do for a living.']
+  ]);
+  H('hobbies-chat',[
+    ['{A} and {B} talk {loc} about what they do for fun, with {A} saying {A.he} would {A.dream} if {A.he} had the time.','{A} and {B} trade stories {loc} about hobbies, and {B} says {B.he} {B.talent}.']
+  ]);
+  H('family-talk',[
+    ['{A} and {B} talk {loc} about their families, with {A} describing {A.sib} and {B} describing {B.sib}.','{A} tells {B} {loc} how much {A.he} misses {A.sib}, and {B} shares how hard it has been to be away from {B.sib}.'],
+    ['They both go quiet for a while after.']
+  ]);
+  H('childhood-stories',[
+    ['{A} tells {B} {loc} that as a kid {A.he} {A.kid}, and {B} laughs and says {B.he} {B.kid}.','{A} and {B} trade childhood stories {loc}: {A} once {A.embar}, and {B} {B.kid}.']
+  ]);
+  H('embarrassing-swap',[
+    ['{A} and {B} swap their most embarrassing stories {loc}, with {A} admitting {A.he} once {A.embar} and {B} topping it with the time {B.he} {B.embar}.']
+  ]);
+  H('dreams-future',[
+    ['{A} and {B} talk about what they want after the game {loc}, with {A} saying {A.he} wants to {A.dream}.','{A} tells {B} {loc} about the future {A.he} pictures, and {B} says {B.he} wants to {B.dream}.']
+  ]);
+  H('past-relationships',[
+    ['{A} opens up to {B} {loc} about {A.love}, and {B} responds with a story of {B.love}.','{A} and {B} talk {loc} about past relationships, with {A} describing {A.love}.']
+  ]);
+  H('insecurities',[
+    ['{A} admits to {B} {loc} that {A.he} worries about {A.fear}, and {B} says the same.','{A} tells {B} {loc} about the fear of {A.fear}, and {B} says {B.he} is afraid of {B.fear}.'],
+    ['{B} says it helps to know {A.he} is not alone.']
+  ]);
+  H('proud-and-regret',[
+    ['{A} tells {B} {loc} that {A.he} is proud of {A.proud}, and also regrets {A.regret}.','{A} and {B} talk {loc} about what they are proud of and what they would do differently, and {B} says {B.he} regrets {B.regret}.']
+  ]);
+  H('hard-things',[
+    ['{A} tells {B} {loc} about the hardest thing {A.he} has dealt with, and {B} listens without interrupting.','{A} opens up to {B} {loc} about {A.fear}, something {A.he} has not told anyone else in the house.'],
+    ['{B} promises to keep it between them.']
+  ]);
+  H('embarrassing-circle',[
+    ['{names} go around {loc} sharing their most embarrassing moments, with {A} telling the story of how {A.he} once {A.embar}.','A group of {countw} trades embarrassing stories {loc}, and {B} wins the night with the time {B.he} {B.embar}.']
+  ]);
+  H('truth-confessions',[
+    ['{names} take turns {loc} making small confessions late at night, with {A} admitting {A.he} is afraid of {A.fear}.']
+  ]);
+  H('future-circle',[
+    ['{names} talk {loc} about where they see themselves in five years, with {A} saying {A.he} wants to {A.dream}.']
+  ]);
+  H('superlatives',[
+    ['{names} hand out superlatives {loc}, with {A} voted most likely to start a fight and {B} named best cook.','The house assigns superlatives {loc}, and the group argues over who gets "most likely to flip."']
+  ]);
+  H('movie-night',[
+    ['{names} set up a movie night {loc} and spend more time arguing over what to watch than actually watching.']
+  ]);
+  H('game-night',[
+    ['{names} play {game} {loc}, with {A} and {B} taking it far too seriously.']
+  ]);
+  H('birthday',[
+    ['The house throws a surprise birthday party for {A} {loc}, with cake, decorations and a lot of singing.']
+  ]);
+  H('big-dinner',[
+    ['{names} cook and eat a big group dinner {loc}, with {A} in charge of {food}.']
+  ]);
+  H('pool-party',[
+    ['{names} take over {place} for a pool party, with {A} judging the cannonball contest.']
+  ]);
+  H('group-dance',[
+    ['{names} start a dance party {loc}, and it goes on until everyone is worn out.']
+  ]);
+  H('storm-night',[
+    ['{names} gather {loc} as a thunderstorm rolls in, and the mood turns quiet and a little spooky.']
+  ]);
+  H('workout-group',[
+    ['{names} work out together {loc}, with {A} leading the routine and {B} complaining the whole way.']
+  ]);
+  H('wake-up-chaos',[
+    ['The house wakes up slowly {loc}, with {names} stumbling around for {drink} and trading complaints about who kept them up.','{names} start the day {loc} with {food} and a lot of grumbling about the lack of sleep.']
+  ]);
+  H('karaoke',[
+    ['{names} hold a karaoke night {loc}, with {A} belting out a ballad and {B} refusing to sing at all.']
+  ]);
+  H('truth-or-dare',[
+    ['{names} play truth or dare {loc}, with {A} sharing a secret about {A.fear} and {B} taking a dare to show off {B.his} party trick.']
+  ]);
+  H('trivia-night',[
+    ['{names} hold a house trivia night {loc}, with {A} winning on a technicality and {B} disputing every answer.']
+  ]);
+  H('food-ran-out',[
+    ['{names} argue {loc} about the food running out, with {A} blaming whoever has been taking more than a fair share.']
+  ]);
+  H('lights-out',[
+    ['{names} talk quietly {loc} after lights out, with {A} saying {A.he} cannot sleep.']
+  ]);
+  H('hot-tub-crowd',[
+    ['{names} pile into {place} and spend the late hours talking about the week.']
+  ]);
+  H('sunday-brunch',[
+    ['{names} make a big Sunday brunch {loc}, with {A} cooking {food} and the rest pitching in.']
+  ]);
+  H('hometown-stories',[
+    ['{names} take turns {loc} describing where they grew up, with {A} describing {A.house} and {B} describing {B.house}.']
+  ]);
+  H('prank-war',[
+    ['{names} start a prank war {loc}, with {A} masterminding the first strike.']
+  ]);
+  H('advice-circle',[
+    ['{A} asks {rest} {loc} for advice about the game, and each of them gives a different answer.']
+  ]);
+  H('cheer-up-circle',[
+    ['{rest} gather around {A} {loc} after a rough day, trying to cheer {A.him} up.','{A} has been quiet all day, so {rest} sit with {A.him} {loc} and try to lift {A.his} mood.']
+  ]);
+
+  /* ===== highlights: Summer of Temptation twists ===== */
+  H('temp-optin-debate',[
+    ['{names} debate {loc} whether to opt in to today\'s Temptation Competition: immunity is on the line, but whoever finishes last is forced on the block as a third nominee.','Ahead of the Temptation Competition, {names} talk it through {loc}, with {A} saying the risk of finishing last is too big and {B} arguing that a safe week is worth gambling for.'],
+    ['{A} says {A.he} would rather sit it out and keep {A.his} name out of play, while {B} says anyone who stays out is leaving the week in {hoh}\'s hands.','{B} points out that anyone sitting out is also showing the HOH who is afraid of the block, and {A} admits {A.he} has not made up {A.his} mind.','They agree that nobody should commit until they hear who else is entering, since the last-place spot is only dangerous if the field is tough.']
+  ],['{A} says it is a lot easier to be brave when {A.he} is not the one who might end up the third nominee.']);
+  H('temp-optin-call',[
+    ['As the deadline for the Temptation Competition approaches, {names} wait {loc} to see who is entering, with nerves running high on both sides of the decision.','{names} gather {loc} while the house works out who is entering the Temptation Competition, and a few of them drift in and out to talk privately.'],
+    ['{A} says {tempn} HouseGuests have been asked so far, and the rest of the house is counting how many will volunteer.','{B} jokes that this is the one time being left out is good news, but the way {B.he} keeps checking the clock says otherwise.']
+  ]);
+  H('temp-hoh-plan',[
+    ['After the Temptation Competition, {A} meets with {B} {loc} to plan around the result: {tempwin} has immunity and {temploser} is stuck as a nominee, which leaves only one nomination for {A} to decide.','{A} and {B} work through the fallout {loc}, with {A} saying {temploser} finishing last takes a name off {A.his} list and forces {A.him} to rethink the whole plan.'],
+    ['{B} says the best use of the nomination is to put up someone who would make the third spot irrelevant, while {A} worries about making enemies.','{A} says {tempwin}\'s immunity means {A.he} has to pick a second target carefully, and wants to know who {B} would put up.']
+  ]);
+  H('hex-speculate',[
+    ['{A} and {B} trade theories {loc} about the Halting Hex held by {hexh}, with {A} saying the holder must be thinking about whether to save someone this week, and {B} wondering who {hexh} would protect.','{A} and {B} go over the rules of the Hex {loc}: it is mandatory if {hexh} is nominated and expires in Week 6.'],
+    ['{B} says using it would stop an eviction but also bring a double eviction later, a price that makes the holder less likely to use it than people think.','{A} says whoever puts up {hexh} would be taking a huge risk, and the two agree no one wants to be the person who finds out.']
+  ],['{A} brings up {hexh} and the Hex again, saying the only people who should be afraid of it are the ones planning an eviction the holder would not like.']);
+  H('hex-last-week',[
+    ['With the Hex set to expire this week, {names} talk {loc} about whether {hexh} will finally use it, and what it would mean for the nominees if {hexh} does.','{names} spend a stretch {loc} on the expiring Hex, with {A} pointing out that this is the last chance for {hexh} to put it to use.'],
+    ['{B} says the longer {hexh} sits on it, the more it looks like {hexh} is saving it for someone specific.']
+  ]);
+  H('battle-rumor',[
+    ['{names} wonder {loc} whether there will be a way for an evicted HouseGuest to come back, and {A} says the Battle Back twist could make early evictions a much bigger risk.','{names} trade theories {loc} about a possible Battle Back, with {A} insisting a returning HouseGuest would walk in with a grudge.'],
+    ['{B} says nobody knows the rules, so the safest thing is to be on good terms with whoever leaves.']
+  ]);
+  H('returnee-revenge',[
+    ['{A} and {B} talk {loc} about {returnee}\'s return, with {A} saying {returnee} will come after whoever voted {returnee.out}.'.replace('{returnee.out}','{returnee} out'),'{A} and {B} try to work out who {returnee} blames for getting evicted and who {returnee} will go after first.'],
+    ['{B} says the best approach is to get on {returnee}\'s good side before {returnee} makes a move.']
+  ]);
+  H('den-speculate',[
+    ['{names} wonder {loc} what happened in the Den of Temptation and who has a new power, with {A} noticing who has been acting differently since morning.','{names} trade guesses {loc} about the Den of Temptation, and {A} says someone in the house is holding something and has not said a word.'],
+    ['Nobody can prove anything, and the conversation ends with a list of people to watch.']
+  ]);
+  H('tree-speculate',[
+    ['{names} talk {loc} about the Tree of Temptation and wonder who is holding a power this week, with {A} suspecting someone is staying quiet on purpose.','{names} go over who might have won something from the Tree {loc}, but nobody is willing to name a name.']
+  ]);
+  H('campaign-vote',[
+    ['{A} makes a final push {loc} to {B} for the vote, saying {A.he} needs {B} to keep {A.him} in the house. {pledge}.','{A} sits down with {B} {loc} and asks for {B}\'s vote outright. {pledge}.'],
+    ['{A} leaves the conversation without a clear commitment either way.']
+  ],['{A} asks {B} once more whether the vote is settled, and {B} says it is.']);
+  H('alliance-hoh',[
+    ['{A} meets with {names} of {ally} in the HOH room to talk through the nominations, saying {hn1} and {hn2} are the targets, and asking for any pushback.','{A} brings {ally} up to the HOH room to run the week\'s plan past them.'],
+    ['{B} says the group should expect everyone to campaign this week, and {A} agrees to stay quiet until the ceremony.']
+  ]);
+  H('target-whisper',[
+    ['{A} whispers to {B} {loc} that {X} is the person {A.he} wants out next, saying {X} is a bigger threat than anyone realizes.','{A} confides in {B} {loc} that {X} has been on {A.his} mind as a target for days.'],
+    ['{B} says the time to move on {X} is when {X} is not in a position to fight back.']
+  ]);
+  H('curse-cam',[
+    ['{A} tells the cameras about the cost of the Pendant, saying the curse means {A.he} will be a third nominee every week it holds, and that the power is not worth the risk.','{A} says {A.he} regrets taking the Pendant, and that having a target on {A.his} back is the price.']
+  ]);
+  H('hex-cam',[
+    ['{A} tells the cameras about holding the Halting Hex on eviction day and how heavy the decision feels.']
+  ]);
+
+  /* ===== highlights: richer cam and campaign reports (later definitions replace earlier ones) ===== */
+  H('cam-hoh-post',[
+    ['{A} tells the cameras {A.he} nominated {n1} and {n2} because {A.he} believes the two of them are the easiest way to keep the house numbers where {A.he} wants them, and that the real work starts at the veto.','{A} goes over the nominations {loc}, saying {n1} was the plan all week and {n2} was the name {A.he} could defend to the house.','{A} says {A.he} feels the weight of the nominations on {n1} and {n2}, and that {A.he} will be watching who goes to {n1} and {n2} with a campaign pitch.']
+  ]);
+  H('cam-nominee',[
+    ['{A} tells the cameras being on the block feels lonely, and that {A.he} plans to win the veto rather than rely on anyone\'s promises.','{A} says {loc} that {A.he} thought {A.he} was safer than this, and that the next few days are about finding out who is really a friend.','{A} describes the nomination as a wake-up call, and says {A.he} intends to campaign to the whole house instead of just a few people.']
+  ]);
+  H('cam-temp',[
+    ['{A} tells the cameras finishing last in the Temptation Competition was a disaster, saying {A.he} is now the third nominee and has no choice but to win the veto.','{A} says {loc} that {A.he} entered the Temptation Competition hoping for immunity and ended up with a nomination instead, and that {A.he} blames the twist more than the competition.']
+  ]);
+  H('cam-eviction-nerves',[
+    ['{A} tells the cameras {A.he} cannot eat on eviction day, and that no matter what {A.he} hears, {A.he} has learned not to trust it until the votes are read.','{A} says {loc} that the morning of the vote is the longest part of the week, and that {A.he} has gone back over every promise {A.he} was given.']
+  ]);
+  H('den-cam',[
+    ['{A} tells the cameras about the Den of Temptation, saying the choice {A.he} made came with a price and that {A.he} has not decided who to trust with it.']
+  ]);
+  H('tree-cam',[
+    ['{A} tells the cameras what {A.he} took from the Tree of Temptation, and that {A.he} intends to keep it secret as long as it is useful.']
+  ]);
+  H('firstpress-cam',[
+    ['{A} tells the cameras {A.he} took the $25,000, and that keeping the money while making the first HOH decision is a lot to carry into the week.']
+  ]);
+  H('returnee-cam',[
+    ['{A} tells the cameras returning to the house changes everything about {A.his} game, and that {A.he} knows exactly who voted {A.him} out.']
+  ]);
+  H('cam-strategy',[
+    ['{A} lays out the state of the game for the cameras: {A.he} has a few people {A.he} trusts, a few {A.he} cannot read, and a name {A.he} wants gone first.','{A} tells the cameras {A.he} needs to decide between loyalty and a bigger move, and that {A.he} will make the call by the end of the week.','{A} says {A.he} thinks the house is more divided than it looks, and that the next HOH could reshuffle every alliance.']
+  ]);
+  H('cam-mood',[
+    ['{A} tells the cameras {A.he} is having a rough day, mostly because {A.he} misses {A.sib} and wants a familiar voice.','{A} sits {loc} and tells the cameras how tiring it is to be "on" every hour, and that thinking about {A.proud} is what keeps {A.him} going.','{A} says to the cameras the best part of the day was a conversation that had nothing to do with the game.']
+  ]);
+  H('cam-paranoid',[
+    ['{A} tells the cameras people keep ending conversations when {A.he} walks in, and that {A.he} cannot tell whether it is nerves or something real.','{A} says {loc} that something feels off, and lists {gripe2} as the thing {A.he} cannot shake.']
+  ]);
+
   /* ---------- the daily schedule (BBT) ---------- */
   const W0={social:3,fun:2,gossip:2,strategy:2,emotional:1.7,alliance:1,flirt:1.5,cam:.8,drama:1,personal:4.8,react:0};
   const DAYCFG={
-    'Thursday':{start:T(17,10),end:T(23,55),n:[15,18],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.7,alliance:1.2,flirt:1.5,cam:.8,drama:.7,personal:5.2},
-      fixed:[[T(17,12),['hoh-celebrates']],[T(17,48),['prev-evict-react']],[T(18,25),['new-hoh-reaction']],[T(19,5),['entry-newbie','returnee-back']],[T(19,50),['bracelet-chat','hex-aftermath']],[T(20,10),['vote-confront','vote-thanks']],[T(20,40),['returnee-cam','firstpress-cam']],[T(21,40),['hoh-safe-friend']],[T(22,30),['alliance-hoh']],[T(23,25),['hoh-cam-pre']]]},
-    'Friday':{start:T(8,30),end:T(23,50),n:[18,22],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:1.1,alliance:1.2,fun:1,flirt:1.5,personal:3.8},
-      fixed:[[T(9,0),['hoh-room-plan']],[T(9,12),['den-cam']],[T(9,30),['curse-cam']],[T(9,42),['tree-cam']],[T(9,55),['pre-noms-worry']],[T(11,55),['temp-react']],[T(12,0),['cam-temp']],[T(12,15),['noms-speculate']],[T(14,25),['hoh-explains','nominee-blowup']],[T(14,55),['nominee-reacts']],[T(15,30),['cam-hoh-post']],[T(16,0),['cam-nominee']],[T(16,55),['self-evict-react']],[T(17,50),['repl-reacts']],[T(18,25),['veto-pre']],[T(19,10),['nominees-together']],[T(20,0),['alliance-protect']],[T(20,45),['alliance-hoh-friction']]],
-      downs:[[T(9,50),T(11,45),'Temptation Competition','tempcomp'],[T(12,50),T(14,10),'Nomination Ceremony']]},
-    'Saturday':{start:T(8,40),end:T(23,45),n:[15,19],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:.8,alliance:1,flirt:1.5,drama:1,personal:5.2},
-      fixed:[[T(9,0),['veto-day-morning']],[T(10,30),['veto-pre']],[T(13,30),['veto-day-ready']],[T(18,20),['pov-cam']],[T(18,55),['nominee-asks-pov']],[T(20,10),['pov-hoh-negotiate']]],
-      downs:[[T(14,15),T(17,40),'Power of Veto Competition','pov']]},
-    'Sunday':{start:T(9,0),end:T(23,45),n:[15,19],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1.5,personal:5.7},
-      fixed:[[T(10,0),['nominee-asks-pov']],[T(12,30),['pov-hoh-negotiate']],[T(15,0),['pov-cam']],[T(17,45),['campaign-early']],[T(19,30),['alliance-meet']],[T(21,0),['nominees-together']]]},
-    'Monday':{start:T(8,45),end:T(23,40),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
-      fixed:[[T(9,10),['nominee-asks-pov']],[T(10,45),['pov-cam']],[T(13,35),['post-ceremony']],[T(14,20),['repl-reacts']],[T(16,0),['campaign-early']],[T(19,30),['alliance-meet']]],
-      downs:[[T(12,0),T(13,5),'Veto Ceremony']]},
-    'Tuesday':{start:T(9,0),end:T(23,30),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
-      fixed:[[T(10,30),['campaign-vote']],[T(14,0),['vote-count']],[T(17,30),['campaign-vote']],[T(20,0),['alliance-meet']]]},
-    'Wednesday':{start:T(8,55),end:T(23,35),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
-      fixed:[[T(10,0),['campaign-vote']],[T(13,30),['vote-count']],[T(16,0),['vote-intent']],[T(19,0),['campaign-vote']]]},
-    'Thursday-pre-eviction':{start:T(8,30),end:T(14,40),n:[10,13],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:1.1,alliance:1.5,drama:1,flirt:1,fun:1,personal:3.4},
-      fixed:[[T(9,10),['campaign-vote']],[T(10,30),['vote-intent']],[T(11,0),['cam-eviction-nerves']],[T(11,40),['hex-cam']],[T(12,20),['vote-count']]],
-      downs:[[T(14,50),T(15,40),'Live Eviction']]}
+    // Thursday night: the live eviction and the HOH competition are over; the feeds come back late in the evening.
+    'Thursday':{start:T(21,25),end:T(27,0),n:[13,17],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.7,alliance:1.2,flirt:1.5,cam:.8,drama:.7,personal:5.2},
+      fixed:[[T(21,40),['hoh-celebrates']],[T(22,0),['prev-evict-react']],[T(22,25),['new-hoh-reaction']],[T(22,50),['entry-newbie','returnee-back']],[T(23,15),['bracelet-chat','hex-aftermath']],[T(23,40),['vote-confront','vote-thanks']],[T(24,5),['returnee-cam','firstpress-cam']],[T(24,30),['hoh-safe-friend']],[T(25,0),['alliance-hoh']],[T(25,40),['hoh-cam-pre']]],
+      downs:[[T(18,30),T(21,20),'Head of Household Competition']]},
+    // Friday: Den / Tree reveals and Temptation Competition (weeks 5-7) in the afternoon, nominations at night.
+    'Friday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:1.1,alliance:1.2,fun:1,flirt:1.5,personal:3.8},
+      fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,25),['hoh-room-plan']],[T(10,40),['den-cam']],[T(10,55),['curse-cam']],[T(11,10),['tree-cam']],[T(11,25),['pre-noms-worry']],[T(11,50),['temp-optin-debate']],[T(12,40),['noms-speculate']],[T(13,35),['temp-optin-call']],[T(17,5),['temp-react']],[T(17,30),['cam-temp']],[T(17,55),['temp-hoh-plan']],[T(20,40),['hoh-explains','nominee-blowup']],[T(21,0),['nominee-reacts']],[T(21,25),['cam-hoh-post']],[T(21,50),['self-evict-react']],[T(22,20),['cam-nominee']],[T(22,45),['nominees-together']],[T(23,30),['alliance-protect']],[T(24,15),['alliance-hoh-friction']]],
+      downs:[[T(14,10),T(16,40),'Temptation Competition','tempcomp'],[T(19,35),T(20,15),'Nomination Ceremony']]},
+    // Saturday: Veto players are drawn in the afternoon; the Veto competition is played at night.
+    'Saturday':{start:T(10,5),end:T(27,0),n:[26,32],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:.8,alliance:1,flirt:1.5,drama:1,personal:5.2},
+      fixed:[[T(10,10),['wake-up-chaos','breakfast']],[T(10,50),['veto-day-morning']],[T(12,0),['house-nom-reaction']],[T(15,50),['veto-pre']],[T(16,40),['veto-day-ready']],[T(22,25),['pov-cam']],[T(22,50),['nominee-asks-pov']],[T(23,40),['pov-hoh-negotiate']]],
+      downs:[[T(15,0),T(15,30),'Power of Veto Player Selection'],[T(19,30),T(22,0),'Power of Veto Competition','pov']]},
+    'Sunday':{start:T(10,20),end:T(27,0),n:[24,30],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1.5,personal:5.7},
+      fixed:[[T(10,24),['sunday-brunch','wake-up-chaos','breakfast']],[T(11,10),['nominee-asks-pov']],[T(12,40),['pov-hoh-negotiate']],[T(15,0),['pov-cam']],[T(17,45),['campaign-early']],[T(19,30),['alliance-meet']],[T(21,0),['nominees-together']]]},
+    'Monday':{start:T(10,0),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+      fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,35),['nominee-asks-pov']],[T(11,55),['pov-cam']],[T(16,10),['post-ceremony']],[T(16,45),['repl-reacts']],[T(17,50),['campaign-early']],[T(20,10),['alliance-meet']]],
+      downs:[[T(14,30),T(15,35),'Veto Ceremony']]},
+    'Tuesday':{start:T(10,15),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+      fixed:[[T(10,19),['wake-up-chaos','breakfast']],[T(11,10),['campaign-vote']],[T(14,0),['vote-count']],[T(17,30),['campaign-vote']],[T(20,0),['alliance-meet']]]},
+    'Wednesday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+      fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,50),['campaign-vote']],[T(13,30),['vote-count']],[T(16,0),['vote-intent']],[T(19,0),['campaign-vote']]]},
+    'Thursday-pre-eviction':{start:T(9,50),end:T(16,40),n:[18,22],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:1.1,alliance:1.5,drama:1,flirt:1,fun:1,personal:3.4},
+      fixed:[[T(9,54),['wake-up-chaos','breakfast']],[T(10,30),['campaign-vote']],[T(11,0),['vote-intent']],[T(11,30),['cam-eviction-nerves']],[T(12,0),['hex-cam']],[T(12,40),['vote-count']],[T(14,15),['eviction-eve-chatter']]],
+      downs:[[T(16,50),T(18,0),'Live Eviction']]}
   };
   function inDown(cfg,m){return (cfg.downs||[]).some(d=>m>=d[0]-4&&m<=d[1]+2);}
   const kindOut=sc=>sc.kind==='cam'?'cam-talk':sc.kind;
@@ -2959,11 +3939,10 @@
     if(P.alliance)U.alliance[P.alliance.id]=(U.alliance[P.alliance.id]||0)+1;
     noteScene(U,c,hit);
   }
-  function itemFrom(minute,hit){
+  function itemFrom(minute,hit,text){
     const ppl=hit.P.list||[];
-    const lines=trimRepeats(hit.r.lines);
     const loc=hit.sc.kind==='cam'?`${hit.r.loc} — Cam talk`:hit.r.loc;
-    return {time:timeLabel(minute),minute,text:lines.map(l=>`${l.speaker}: ${l.text}`).join(' '),participants:ppl.map(p=>p.id),kind:kindOut(hit.sc),location:loc,dialogue:lines.map(l=>({speaker:l.speaker,speakerId:l.speakerId,text:l.text}))};
+    return {time:timeLabel(minute),minute,text,participants:ppl.map(p=>p.id),kind:kindOut(hit.sc),location:loc};
   }
   function marker(minute,text,people){return {time:timeLabel(minute),minute,text,participants:(people||[]).filter(Boolean).map(p=>p.id),kind:'feed-break'};}
 
@@ -2985,7 +3964,7 @@
     // Plan the whole day first, then play it in clock order so every conversation can build on the earlier ones.
     const slots=[];
     cfg.fixed.forEach(([m,ids])=>{
-      if(inDown(cfg,m)||chance(.22))return;
+      if(inDown(cfg,m)||chance(.08))return;
       const minute=m+Math.floor(Math.random()*9)-4;slots.push({minute,ids});usedMin.add(minute);
     });
     const reserved=new Set(cfg.fixed.flatMap(x=>x[1]));
@@ -2999,12 +3978,13 @@
     }
     slots.sort((a,b)=>a.minute-b.minute);
     const w=Object.assign({},W0,cfg.w);
+    w.personal*=.45;w.flirt*=.7;
     if(wants.strategy)w.strategy*=1.6;
     if(wants.casual){w.social*=1.6;w.fun*=1.4;w.emotional*=1.3;w.personal*=1.5;}
     if(wants.drama){w.drama*=2;w.gossip*=1.4;}
     if(wants.campaign&&['Sunday','Monday','Tuesday','Wednesday','Thursday-pre-eviction'].includes(day))w.strategy*=1.4;
     let prevCats=[];
-    const put=(minute,hit,c)=>{items.push(itemFrom(minute,hit));recordUse(U,W,c,hit);};
+    const put=(minute,hit,c)=>{items.push(itemFrom(minute,hit,composeHL(c,hit)));recordUse(U,W,c,hit);};
     const fillSlot=(minute,c,noPair)=>{
       const cls=drawClass(c,noPair);c._cls=cls;
       const cats=Object.keys(w).filter(k=>w[k]>0&&!(prevCats.length>=2&&prevCats[0]===k&&prevCats[1]===k));
@@ -3037,9 +4017,27 @@
       }
       fillSlot(sl.minute,c);
     });
+    const bed=bedtimeItem(s,items,cfg,day);if(bed)items.push(bed);
     return items.filter(it=>!/[{}]|undefined|\bnull\b/.test(it.text)).sort((a,b)=>a.minute-b.minute);
   }
 
+  // The last entry of a full day: the house goes to bed, except for whoever was still talking.
+  const BED_DOING={strategy:'still going over the numbers',alliance:'still going over the numbers',personal:'still talking quietly',emotional:'still talking quietly',social:'finishing a late snack and talking about nothing in particular',gossip:'still whispering about the rest of the house',drama:'still stewing over the day',flirt:'not ready to say goodnight',cam:'having the last word with the cameras',fun:'still goofing around',react:'still talking over the day'};
+  function bedtimeItem(s,items,cfg,day){
+    if(cfg.end<T(26))return null;
+    const real=items.filter(i=>i.kind&&i.kind!=='feed-break'&&i.kind!=='bedtime'&&i.minute>=T(24));
+    const last=real[real.length-1];
+    const minute=Math.min(cfg.end-2,Math.max(last?last.minute+14:T(26),T(26,20)))+Math.floor(Math.random()*8);
+    if(!last||!(last.participants||[]).length)return {time:timeLabel(minute),minute,text:'The lights are out and the house is quiet. Nearly everyone has gone to bed.',participants:[],kind:'bedtime',location:'Bedroom'};
+    const ppl=last.participants.map(id=>s.houseguests.find(h=>h.id===id)).filter(Boolean).slice(0,3).map(nick);
+    const doing=BED_DOING[last.kind==='cam-talk'?'cam':last.kind]||'still talking';
+    const where=/Cam talk/.test(last.location||'')?'':` ${locIn((last.location||'').replace(/ — Cam talk/,''))}`;
+    const phr=pick([
+      `Most of the house is asleep. ${joinNames(ppl)} ${ppl.length>1?'are':'is'} the last ${ppl.length>1?'ones':'one'} awake${where}, ${doing}.`,
+      `The house is finally quiet. Just about everyone is in bed, with ${joinNames(ppl)} ${ppl.length>1?'staying':'staying'} up${where}, ${doing}.`
+    ]);
+    return {time:timeLabel(minute),minute,text:phr,participants:last.participants.slice(0,3),kind:'bedtime',location:(last.location||'Bedroom').replace(/ — Cam talk/,'')};
+  }
   function dailyRecord(s,W,U,wants,week,day,anchor){
     const items=generateDay(s,W,anchor,day,U,wants);
     const displayDay=day==='Thursday-pre-eviction'?'Thursday — Eviction Day':day==='Thursday'?'Thursday Night':day;

@@ -163,10 +163,29 @@
   </label>
 </div>
   </section>
+  <section class="mode-panel" id="modePanel">
+    <div class="feed-setup-heading">
+      <div>
+        <span class="eyebrow">GAME MODE</span>
+        <h2>Simulator or Story Mode</h2>
+        <p id="modeHelp"></p>
+      </div>
+    </div>
+    <div class="mode-choices">
+      <label class="mode-choice"><input type="radio" name="gameMode" value="sim"> <span><strong>Simulator Mode</strong><small>Rules and odds only. Fast, no story ledger.</small></span></label>
+      <label class="mode-choice"><input type="radio" name="gameMode" value="story"> <span><strong>Story Mode</strong><small>Adds a story ledger, narration with continuity, and optional capped story influence on decisions.</small></span></label>
+    </div>
+    <div class="mode-options">
+      <label>Seed (optional)<input id="seedInput" placeholder="Blank = a new random season each run"></label>
+      <label class="mode-check"><input type="checkbox" id="influenceToggle"> Let the story influence outcomes (capped)</label>
+    </div>
+    <div id="storySetupBox" class="story-setup-box"></div>
+  </section>
+
   <section class="feed-setup-panel">
 <div class="feed-setup-heading">
   <div>
-    <span class="eyebrow">OPTIONAL STORY MODE</span>
+    <span class="eyebrow">LIVE FEED SETTINGS</span>
     <h2>Live Feeds</h2>
     <p>
       Turn on detailed Thursday-to-Thursday live feeds.
@@ -382,6 +401,7 @@
     <button data-tab="stats">Season Results</button>
     <button data-tab="weekly-summary">Weekly Summary</button>
     <button data-tab="alliances">Alliances</button>
+    <button data-tab="story">Story</button>
   </nav>
   <div id="tabContent" class="tab-content hidden"></div>
 </section>
@@ -397,8 +417,10 @@
 <script src="engine/game-state.js"></script>
 <script src="engine/competitions.js"></script>
 <script src="engine/relationships.js"></script>
+<script src="engine/story-ledger.js"></script>
 <script src="engine/season-engine.js"></script>
 <script src="engine/live-feeds.js"></script>
+<script src="engine/narrator.js"></script>
 <script src="app.js?v=20260916-bb19-season-results-fix"></script>
 </div>
 </body>

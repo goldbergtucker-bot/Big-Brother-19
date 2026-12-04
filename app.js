@@ -596,7 +596,7 @@
   function renderTab(){
     const resultsMode=activeTab==="stats";
     seasonView.classList.toggle("season-results-mode",resultsMode);
-    if(activeTab==="stats")renderStats(); else if(activeTab==="weekly-summary")renderWeeklySummary(); else if(activeTab==="alliances")renderAlliances(); else {tabContent.innerHTML="";tabContent.classList.add("hidden");return;} tabContent.classList.remove("hidden");
+    if(activeTab==="stats")renderStats(); else if(activeTab==="weekly-summary")renderWeeklySummary(); else if(activeTab==="alliances")renderAlliances(); else if(activeTab==="story")renderStory(); else {tabContent.innerHTML="";tabContent.classList.add("hidden");return;} tabContent.classList.remove("hidden");
   }
   function updateSeasonUI(){
     const complete=resultsUnlocked();
@@ -616,7 +616,7 @@
         syncLiveFeedSetupToState();
     const cast=JSON.parse(JSON.stringify(state));
     state=GameState.createInitialState(BB19_CONFIG);
-    state.season={...state.season,...cast.season,liveFeedProfile:{...state.season.liveFeedProfile,...(cast.season?.liveFeedProfile||{})}};state.houseguests=cast.houseguests.map(h=>({...h,displayName:String(h.displayName||h.firstName||"").trim()||h.firstName||"",ratings:{general:50,physical:50,mental:50,social:50,strategic:50,...(h.ratings||{})}}));state.teams=[];state.relationships=cast.relationships;state.alliances=cast.alliances||[];
+    state.season={...state.season,...cast.season,liveFeedProfile:{...state.season.liveFeedProfile,...(cast.season?.liveFeedProfile||{})}};state.houseguests=cast.houseguests.map(h=>({...h,displayName:String(h.displayName||h.firstName||"").trim()||h.firstName||"",ratings:{general:50,physical:50,mental:50,social:50,strategic:50,...(h.ratings||{})}}));state.teams=[];state.relationships=cast.relationships;state.alliances=cast.alliances||[];state.settings=cast.settings||{mode:'sim',seed:'',influence:true};state.storySetup=cast.storySetup||{deals:[]};if(state.settings.mode==='story')state.season.liveFeedsEnabled=true;
     SeasonEngine.simulateSeason(state,BB19_CONFIG);
     history=state.history||[];pointer=-1;localStorage.setItem(REVEAL_KEY,"-1");
     setupView.classList.add("hidden");seasonView.classList.remove("hidden");updateSeasonUI();
@@ -649,10 +649,14 @@
     relationshipsGrid.innerHTML=`<div class="relationship-editor"><div class="relationship-pair-preview"><div class="relationship-person">${portrait(a,"relationship-portrait")}<strong>${esc(name(a))}</strong></div><div class="relationship-connector">↔</div><div class="relationship-person">${portrait(b,"relationship-portrait")}<strong>${esc(name(b))}</strong></div></div><div class="relationship-selects"><label>Houseguest A<select data-rel-a>${teamOptions()}</select></label><label>Houseguest B<select data-rel-b>${teamOptions()}</select></label></div><label class="relationship-type-field">Relationship Type<select data-rel-type>${typeOptions}</select></label><label class="relationship-check"><input type="checkbox" data-rel-both checked> Apply values to both directions</label><div class="relationship-sliders">${REL_KEYS.map(k=>`<label><span>${REL_LABELS[k]} <b data-rel-value="${k}">${r[k]}</b></span><input type="range" min="0" max="100" value="${r[k]}" data-rel-key="${k}"></label>`).join("")}</div><p class="relationship-help">Choose a relationship type such as Showmance, Bromance, Best Friends or Rivalry, then fine-tune the six relationship ratings. The type is saved with the relationship and can influence how the relationship is presented.</p></div>`;
     const aSel=relationshipsGrid.querySelector('[data-rel-a]'),bSel=relationshipsGrid.querySelector('[data-rel-b]');
     aSel.value=currentA;bSel.value=currentB;
+    if(state.settings?.mode==="story"){relationshipsGrid.insertAdjacentHTML("beforeend",`<label class="rel-note">Shared history (Story Mode uses this in the ledger and narration)<textarea data-rel-note placeholder="e.g. They were roommates for two years and had a falling out over money.">${esc(r.note||"")}</textarea></label>`);}
   }
   function setRelationshipType(a,b,type,both){
     const r=ensureRelationship(a,b);r.type=type;
-    if(both){const rr=ensureRelationship(b,a);rr.type=type;}
+    const pre=REL_PRESETS[type];
+    const applyPre=x=>{if(!pre)return;Object.entries(pre).forEach(([k,v])=>{x[k]=(k==='rivalry'||(type==='Rivalry'&&k==='friendship'))?Math.max(Number(x[k])||0,v):Math.max(Number(x[k])||0,v);});};
+    applyPre(r);
+    if(both){const rr=ensureRelationship(b,a);rr.type=type;applyPre(rr);}
     state.season.relationshipsCustomized=true;
   }
   function setRelationshipPair(a,b,key,value,both){
@@ -667,7 +671,7 @@
     const typeOptions=ALLIANCE_TYPES.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join("");
     const customCards=alliances.filter(a=>a.custom).map(a=>{
       const members=a.memberIds.map(id=>{const h=byId(null,id);return h?`<div class="setup-alliance-member">${portrait(h,"alliance-mini-portrait")}<span>${esc(displayName(h))}</span></div>`:""}).join("");
-      return `<div class="setup-alliance"><div><strong>${esc(a.name)}</strong><small>${esc(a.type||"Custom")} · ${a.memberIds.length} members</small></div><div class="setup-alliance-members">${members}</div><button type="button" data-remove-alliance="${a.id}" class="danger-link">Remove</button></div>`;
+      return `<div class="setup-alliance"><div><strong>${esc(a.name)}</strong><small>${esc(a.type||"Custom")} · ${a.memberIds.length} members</small></div><div class="setup-alliance-members">${members}</div><div class="alliance-extras"><label>Strength <select data-alliance-strength="${a.id}">${[1,2,3,4,5].map(n=>`<option value="${n}" ${(Number(a.strength)||3)===n?"selected":""}>${n}</option>`).join("")}</select></label><label><input type="checkbox" data-alliance-secret="${a.id}" ${a.secret?"checked":""}> Secret</label></div><button type="button" data-remove-alliance="${a.id}" class="danger-link">Remove</button></div>`;
     }).join("");
     allianceSetup.innerHTML=`<div class="alliance-create"><label>Alliance Name<input id="newAllianceName" placeholder="e.g. The Cookout"></label><label>Alliance Type<select id="newAllianceType">${typeOptions}</select></label><div class="member-picker">${memberPicker}</div><button id="addAllianceBtn" class="primary">+ Create Alliance</button></div><div class="custom-alliance-list">${customCards||"<p class=\"muted-note\">No custom alliances yet. Simulated alliances may still form during the season.</p>"}</div>`;
     $("addAllianceBtn")?.addEventListener("click",()=>{
@@ -682,6 +686,8 @@
       memberIds.forEach(id=>{const h=byId(null,id);if(h&&!h.allianceIds.includes(a.id))h.allianceIds.push(a.id);});
       renderAlliancesSetup();toastMsg(`${allianceName} created.`);
     });
+    allianceSetup.querySelectorAll('[data-alliance-strength]').forEach(el=>el.addEventListener("change",()=>{const a=state.alliances.find(x=>x.id===el.dataset.allianceStrength);if(a)a.strength=Number(el.value);}));
+    allianceSetup.querySelectorAll('[data-alliance-secret]').forEach(el=>el.addEventListener("change",()=>{const a=state.alliances.find(x=>x.id===el.dataset.allianceSecret);if(a)a.secret=el.checked;}));
     allianceSetup.querySelectorAll('[data-remove-alliance]').forEach(btn=>btn.addEventListener("click",()=>{
       const id=btn.dataset.removeAlliance;state.alliances=state.alliances.filter(a=>a.id!==id);state.houseguests.forEach(h=>h.allianceIds=h.allianceIds.filter(x=>x!==id));renderAlliancesSetup();
     }));
@@ -702,7 +708,65 @@
     ensureFeedSettings();
     [["feedBackstories","backstories"],["feedPriorRelationships","priorRelationships"],["feedPersonalities","personalities"],["feedConflictsAndRomance","conflictsAndRomance"],["feedRecurringTopics","recurringTopics"],["feedInstructions","feedInstructions"]].forEach(([id,key])=>{const el=$(id);if(el)state.season.liveFeedProfile[key]=el.value;});
   }
-  function refreshSetup(){renderCast();renderTeams();renderRelationships();renderAlliancesSetup();renderLiveFeedSetup();validate();$("seasonName").value=state.season.name;$("themeUrl").value=state.season.themeUrl||"";$("logoUrl").value=state.season.logoUrl||"";}
+
+  // ---------- Game mode / story setup ----------
+  const DEAL_TYPES=[["safety","Safety deal (won't nominate each other)"],["vote","Voting deal (vote together)"],["final2","Final 2 deal"],["veto","Veto deal (use it on each other)"],["target","Shared target"],["info","Information swap"]];
+  const REL_PRESETS={"Best Friends":{friendship:85,trust:80,loyalty:75},"Close Friends":{friendship:72,trust:65},"Showmance":{friendship:70,attraction:75,loyalty:65},"Bromance":{friendship:75,loyalty:70},"Allies":{trust:68,loyalty:62},"Rivalry":{rivalry:65},"Frenemies":{rivalry:35,friendship:52},"Family":{loyalty:85,trust:75,friendship:70},"Mentor / Mentee":{respect:80,trust:62},"Secret Pair":{trust:80,loyalty:75,friendship:68}};
+  function ensureStory(){
+    state.settings={mode:"sim",seed:"",influence:true,...(state.settings||{})};
+    state.storySetup=state.storySetup||{deals:[]};
+    state.storySetup.deals=state.storySetup.deals||[];
+  }
+  function dealPicker(id){return `<select id="${id}">${state.houseguests.map(h=>`<option value="${h.id}">${esc(displayName(h))}</option>`).join("")}</select>`;}
+  function renderModePanel(){
+    ensureStory();
+    const panel=$("modePanel");if(!panel)return;
+    const story=state.settings.mode==="story";
+    panel.querySelectorAll('input[name="gameMode"]').forEach(r=>r.checked=r.value===state.settings.mode);
+    $("seedInput").value=state.settings.seed||"";
+    $("influenceToggle").checked=state.settings.influence!==false;
+    $("influenceToggle").disabled=!story;
+    $("modeHelp").textContent=story?"Story Mode keeps a ledger of promises, grudges and favors. The narrator weaves them into the live feeds, and with influence on they nudge decisions by a small, capped amount.":"Simulator Mode runs the season from ratings, relationships and the Big Brother rules only.";
+    const box=$("storySetupBox");box.classList.toggle("hidden",!story);
+    if(!story){box.innerHTML="";return;}
+    const rows=state.storySetup.deals.map((d,i)=>{const a=byId(null,d.aId),b=byId(null,d.bId);return `<div class="deal-row"><div><strong>${esc(displayName(a))} ↔ ${esc(displayName(b))}</strong><small>${esc((DEAL_TYPES.find(x=>x[0]===d.type)||[])[1]||d.type)} · from week ${d.fromWeek||1}${d.secret?" · secret":""}${d.note?` · ${esc(d.note)}`:""}</small></div><button type="button" class="danger-link" data-remove-deal="${i}">Remove</button></div>`;}).join("");
+    box.innerHTML=`<h3>Starting deals</h3><p class="muted-note">Deals start the game as active promises. Breaking one creates a lasting grudge; keeping one builds trust. Secret deals are known only to the two people involved.</p>
+      <div class="deal-form"><label>Person A${dealPicker("dealA")}</label><label>Person B${dealPicker("dealB")}</label><label>Type<select id="dealType">${DEAL_TYPES.map(x=>`<option value="${x[0]}">${esc(x[1])}</option>`).join("")}</select></label><label>From week<input id="dealWeek" type="number" min="1" max="13" value="1"></label><label>Note<input id="dealNote" placeholder="optional"></label><label class="mode-check"><input type="checkbox" id="dealSecret"> Secret</label><button type="button" id="addDealBtn" class="primary">+ Add deal</button></div>${rows}`;
+    const second=$("dealB");if(second&&second.options.length>1)second.selectedIndex=1;
+  }
+  function wireModePanel(){
+    const panel=$("modePanel");if(!panel)return;
+    panel.addEventListener("change",e=>{
+      ensureStory();
+      if(e.target.name==="gameMode"){state.settings.mode=e.target.value;if(e.target.value==="story")ensureFeedSettings(),state.season.liveFeedsEnabled=true;renderModePanel();renderLiveFeedSetup();renderRelationships();}
+      else if(e.target.id==="influenceToggle")state.settings.influence=e.target.checked;
+    });
+    panel.addEventListener("input",e=>{if(e.target.id==="seedInput"){ensureStory();state.settings.seed=e.target.value;}});
+    panel.addEventListener("click",e=>{
+      ensureStory();
+      if(e.target.id==="addDealBtn"){
+        const a=$("dealA").value,b=$("dealB").value;
+        if(a===b){toastMsg("Pick two different houseguests.");return;}
+        state.storySetup.deals.push({id:`setup-deal-${Date.now()}`,type:$("dealType").value,aId:a,bId:b,secret:$("dealSecret").checked,fromWeek:Number($("dealWeek").value)||1,note:$("dealNote").value.trim()});
+        renderModePanel();
+      }
+      const rm=e.target.closest("[data-remove-deal]");
+      if(rm){state.storySetup.deals.splice(Number(rm.dataset.removeDeal),1);renderModePanel();}
+    });
+  }
+  function renderStory(){
+    const st=state.story,mode=state.settings?.mode||"sim";
+    if(mode!=="story"||!st){tabContent.innerHTML=`<div class="tab-panel story-tab"><h2>Story</h2><p class="muted-note">This season ran in Simulator Mode, which builds no story ledger. Switch to Story Mode in setup to track promises, grudges and favors.</p></div>`;return;}
+    const nm=id=>esc(displayName(byId(null,id)));
+    const deals=st.deals.map(d=>`<li>${nm(d.aId)} ↔ ${nm(d.bId)} — ${esc(StoryLedger.DEAL_LABEL[d.type]||d.type)} <span class="pill">${esc(d.status)}</span>${d.secret?'<span class="pill">secret</span>':""}</li>`).join("");
+    const threads=st.threads.filter(t=>t.status==="open").sort((a,b)=>b.weight-a.weight).slice(0,14).map(t=>`<li>${nm(t.aId)} → ${nm(t.bId)}: ${esc(t.kind)} <span class="pill">weight ${t.weight}</span></li>`).join("");
+    const facts=st.facts.slice(-40).map(f=>`<li>${f.week===0?"Start":`Week ${esc(f.week)}`}: ${esc(f.text)}${f.visibility==="private"?' <span class="pill">private</span>':""}</li>`).join("");
+    const sum=StoryLedger.summary(state);
+    tabContent.innerHTML=`<div class="tab-panel story-tab"><h2>Story Ledger</h2><p class="muted-note">Seed: <strong>${esc(state.seedUsed||"")}</strong> · Story influence: <strong>${state.settings.influence!==false?`on (capped at ±${StoryLedger.CAP})`:"off"}</strong> · ${sum.facts} facts, ${sum.threads} open threads, ${sum.deals} starting deals (${sum.kept} kept, ${sum.broken} broken)</p>${state.storyNarration?`<p class="muted-note">${state.storyNarration.entries} story entries were added to the live feeds.${state.storyNarration.aiRewritten?` ${state.storyNarration.aiRewritten} were reworded by the AI narrator.`:""}</p>`:""}
+      <details class="feed-context"><summary>Optional AI narrator (off by default)</summary><p class="muted-note">Sends each story entry to an endpoint you provide, which must accept POST {prompt,max_tokens} and return {text}. It only rewords text after the season is finished; outcomes never change. Anything that drops a name or adds length is rejected and the offline text stays. Your endpoint and token are not saved.</p><div class="deal-form"><label>Endpoint URL<input id="aiEndpoint" placeholder="https://..."></label><label>Bearer token (optional)<input id="aiToken" type="password"></label><button type="button" id="aiRunBtn">Reword story entries</button></div><p id="aiStatus" class="muted-note"></p></details><h3>Deals</h3>${deals?`<ul>${deals}</ul>`:"<p class='muted-note'>No starting deals.</p>"}<h3>Strongest open threads</h3>${threads?`<ul>${threads}</ul>`:"<p class='muted-note'>None yet.</p>"}<h3>Recent facts</h3><ul>${facts}</ul></div>`;
+    $("aiRunBtn")?.addEventListener("click",async()=>{const status=$("aiStatus");try{status.textContent="Working…";const r=await Narrator.rewrite(state,{endpoint:$("aiEndpoint").value,token:$("aiToken").value,onProgress:(d,n)=>{status.textContent=`Rewording ${d}/${n}…`;}});status.textContent=`Done: ${r.ok} reworded, ${r.fail} kept as written.`;history=state.history;renderEvent(pointer);}catch(err){status.textContent="AI narrator unavailable: "+err.message+". Offline narration is unchanged.";}});
+  }
+  function refreshSetup(){renderModePanel();renderCast();renderTeams();renderRelationships();renderAlliancesSetup();renderLiveFeedSetup();validate();$("seasonName").value=state.season.name;$("themeUrl").value=state.season.themeUrl||"";$("logoUrl").value=state.season.logoUrl||"";}
   function validate(){const ok=state.houseguests.every(h=>h.firstName.trim()&&h.lastName.trim());validity.textContent=ok?"Cast ready":"Names required";validity.classList.toggle("invalid",!ok);}
   function assignDemoTeams(){}
   function loadDemo(){state=GameState.createInitialState(BB19_CONFIG);state.season.name="Big Brother 19 — Custom Demo";state.houseguests.forEach((h,i)=>{[h.firstName,h.lastName]=demoNames[i];h.displayName=h.firstName;h.ratings.general=45+(i*7)%45;h.ratings.physical=40+(i*11)%55;h.ratings.mental=42+(i*13)%53;h.ratings.social=45+(i*9)%50;h.ratings.strategic=40+(i*17)%58;});assignDemoTeams();refreshSetup();toastMsg("Demo cast loaded.");}
@@ -733,7 +797,7 @@
   relationshipsGrid?.addEventListener("change",e=>{
     const aSel=relationshipsGrid.querySelector('[data-rel-a]'),bSel=relationshipsGrid.querySelector('[data-rel-b]');
     if(e.target.matches('[data-rel-a],[data-rel-b]')){if(aSel.value===bSel.value){toastMsg("Choose two different houseguests.");return;}relationshipsGrid.dataset.a=aSel.value;relationshipsGrid.dataset.b=bSel.value;renderRelationships();return;}
-    if(e.target.matches('[data-rel-type]')){const both=relationshipsGrid.querySelector('[data-rel-both]')?.checked;setRelationshipType(aSel.value,bSel.value,e.target.value,both);return;}
+    if(e.target.matches('[data-rel-type]')){const both=relationshipsGrid.querySelector('[data-rel-both]')?.checked;setRelationshipType(aSel.value,bSel.value,e.target.value,both);renderRelationships();return;}
   });
   relationshipsGrid?.addEventListener("input",e=>{
     if(!e.target.matches('[data-rel-key]'))return;const a=relationshipsGrid.dataset.a,b=relationshipsGrid.dataset.b,both=relationshipsGrid.querySelector('[data-rel-both]')?.checked;setRelationshipPair(a,b,e.target.dataset.relKey,e.target.value,both);const out=relationshipsGrid.querySelector(`[data-rel-value="${e.target.dataset.relKey}"]`);if(out)out.textContent=e.target.value;
@@ -761,5 +825,6 @@
     const saved=Number(localStorage.getItem(REVEAL_KEY));
     if(history.length){pointer=Number.isFinite(saved)?saved:-1;setupView.classList.add("hidden");seasonView.classList.remove("hidden");updateSeasonUI();}
   }catch(e){console.warn(e)}}
-  refreshSetup();resume();
+  relationshipsGrid?.addEventListener("input",e=>{if(!e.target.matches("[data-rel-note]"))return;const a=relationshipsGrid.dataset.a,b=relationshipsGrid.dataset.b;const v=e.target.value.trim();ensureRelationship(a,b).note=v;ensureRelationship(b,a).note=v;state.season.relationshipsCustomized=true;});
+  wireModePanel();refreshSetup();resume();
 })();

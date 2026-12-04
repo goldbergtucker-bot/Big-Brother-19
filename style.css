@@ -890,3 +890,26 @@ input[type="submit"] {
         max-height: 150px;
     }
 }
+
+/* Game mode + story setup */
+.mode-panel{margin:18px 0;padding:18px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:rgba(255,255,255,.04)}
+.mode-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
+.mode-choice{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:12px;cursor:pointer}
+.mode-choice small{display:block;opacity:.75;margin-top:2px}
+.mode-choice:has(input:checked){border-color:#f5c542;background:rgba(245,197,66,.08)}
+.mode-options{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-bottom:10px}
+.mode-options label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.mode-options .mode-check{flex-direction:row;align-items:center;gap:8px}
+.story-setup-box{margin-top:10px}
+.story-setup-box.hidden{display:none}
+.deal-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end}
+.deal-form label{display:flex;flex-direction:column;gap:4px;font-size:.85rem}
+.deal-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;margin-top:6px;border:1px solid rgba(255,255,255,.1);border-radius:10px}
+.deal-row small{opacity:.7;display:block}
+.alliance-extras{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:.85rem;margin-top:6px}
+.rel-note{margin-top:10px;display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.rel-note textarea{min-height:56px}
+.story-tab h3{margin:16px 0 6px}
+.story-tab ul{margin:0;padding-left:18px}
+.story-tab li{margin:3px 0}
+.story-tab .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.75rem;border:1px solid rgba(255,255,255,.25);margin-left:6px}

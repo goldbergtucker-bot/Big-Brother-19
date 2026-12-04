@@ -87,7 +87,8 @@
       else voice=FLAT[hashStr(p.id+(s.season?.name||''))%FLAT.length];
     }
     const interests=Object.keys(INTEREST_WORDS).filter(k=>INTEREST_WORDS[k].test(blob));
-    return cache[p.id]={voice,interests};
+    const lead=(VOICE[voice]||VOICE.chill).pre;
+    return cache[p.id]={voice,interests,tic:lead[hashStr(p.id+'|tic')%lead.length]};
   }
   function feedWants(s){
     const t=clean(notes(s).feedInstructions).toLowerCase();
@@ -110,23 +111,43 @@
 
   /* ---------- voice layer: personality colours how a line is delivered ---------- */
   const VOICE={
-    loud:{pre:['Dude,','Bro,','Oh my god,'],post:[]},
-    sarcastic:{pre:['Honestly,','Wow, okay,','I mean, obviously,'],post:[]},
-    sweet:{pre:['Honestly,','Aw,','I mean,'],post:[]},
-    anxious:{pre:['I mean,','Okay, so,','Ugh,'],post:[' I\'m freaking out a little.']},
-    chill:{pre:['Honestly,','I mean,','Eh,'],post:[]},
-    strategic:{pre:['Look,','Realistically,','Here\'s the thing,'],post:[]},
-    blunt:{pre:['Honestly?','Real talk,','Look,'],post:[]},
-    flirty:{pre:['Not gonna lie,','Honestly,','I mean,'],post:[]},
-    goofy:{pre:['Dude,','I mean,','Okay,'],post:[]}
+    loud:{pre:['Dude,','Bro,','Oh my god,','Come on,','Hold on,'],post:[],mark:'!'},
+    sarcastic:{pre:['Oh sure,','Wow, okay,','I mean, obviously,','Cool, cool,'],post:[],mark:'.'},
+    sweet:{pre:['Honestly,','Aw,','I mean,','Gosh,'],post:[],mark:'.'},
+    anxious:{pre:['I mean,','Okay, so,','Ugh,','Okay, okay,'],post:[' I\'m freaking out a little.',' Is that crazy?'],mark:'...'},
+    chill:{pre:['Honestly,','I mean,','Eh,','Look,'],post:[],mark:'.'},
+    strategic:{pre:['Look,','Realistically,','Here\'s the thing,','Think about it,'],post:[],mark:'.'},
+    blunt:{pre:['Honestly?','Real talk,','Look,','I\'ll be straight with you:'],post:[],mark:'.'},
+    flirty:{pre:['Not gonna lie,','Honestly,','I mean,'],post:[],mark:'.'},
+    goofy:{pre:['Dude,','I mean,','Okay,','Listen,'],post:[],mark:'!'}
   };
-  function flavor(s,p,text,idx){
-    const v=VOICE[personaFor(s,p).voice];if(!v||text.length<18||text.length>140)return text;
-    if(/^(Yeah|No|Okay|Ok|Wait|Honestly|Look|Dude|Bro|Oh|Aw|Real talk|Think|Listen|Hold on|Ugh|Right|Sure|Ha|Hey|Thanks|Thank|I mean|Eh)\b/i.test(text))return text;
-    if(idx===0)return text;
-    if(chance(.17))return `${pick(v.pre)} ${lowerFirst(text)}`;
-    if(v.post.length&&chance(.07)&&/\.$/.test(text)&&text.length<90)return text+pick(v.post);
-    return text;
+  const NAMESETS=new WeakMap();
+  function nameSet(s){
+    let n=NAMESETS.get(s);if(n)return n;n=new Set();
+    (s.houseguests||[]).forEach(p=>[p.firstName,p.lastName,p.displayName].forEach(x=>{clean(x).split(' ').forEach(w=>{if(w)n.add(w);});}));
+    NAMESETS.set(s,n);return n;
+  }
+  // Put a spoken lead-in in front of a sentence and fix the capital letter, except for I-words and names.
+  function decap(s,t){
+    const m=/^[A-Za-z']+/.exec(t);if(!m)return t;
+    const w=m[0],base=w.replace(/'s$/,'');
+    if(/^I($|')/.test(w)||nameSet(s).has(base)||(w.length>1&&w===w.toUpperCase()))return t;
+    return t.charAt(0).toLowerCase()+t.slice(1);
+  }
+  const SOFT_PRE=['Honestly,','I mean,','Okay,'];
+  function flavor(s,p,text,idx,kind){
+    const v=VOICE[personaFor(s,p).voice];if(!v||text.length<14)return text;
+    const soft=kind==='emotional'||kind==='personal'||kind==='flirt';
+    let t=text;
+    // Delivery: chill people flatten the exclamation marks, loud people add them, anxious people trail off.
+    if(v.mark==='.'&&text.length<110&&/!$/.test(t)&&chance(.6))t=t.replace(/!$/,'.');
+    else if(v.mark==='!'&&text.length<110&&/\.$/.test(t)&&chance(.3))t=t.replace(/\.$/,'!');
+    else if(v.mark==='...'&&text.length<100&&/\.$/.test(t)&&chance(.14))t=t.replace(/\.$/,'...');
+    if(t.length>150||/\?$/.test(t)||idx===0)return t;
+    if(/^(Yeah|No|Okay|Ok|Wait|Honestly|Look|Dude|Bro|Oh|Aw|Real talk|Think|Listen|Hold on|Ugh|Right|Sure|Ha|Hey|Thanks|Thank|I mean|Eh|Come on|Wow|Cool|Shocking|Gosh|Sorry|Not gonna|Between us|Here\'s|Realistically|Math|So|Fine|Great|Exactly|Please|Stop|Seriously)\b/i.test(t))return t;
+    if(chance(.22)){const pre=soft?pick(SOFT_PRE):(chance(.6)?personaFor(s,p).tic:pick(v.pre));return `${pre} ${/[,]$/.test(pre)?decap(s,t):t}`;}
+    if(v.post.length&&chance(.06)&&/[.!]$/.test(t)&&t.length<80&&!/\?/.test(t))return t+pick(v.post);
+    return t;
   }
 
   /* ---------- week timeline: what has happened, and when the house learns it ---------- */
@@ -212,6 +233,145 @@
     c.hohNoms=(W.noms?.hohNomineeIds||[]).map(hgById).filter(Boolean);
     c.alliances=(s.alliances||[]).filter(a=>a.active!==false).map(a=>({a,members:(a.memberIds||[]).filter(id=>activeIds.includes(id)).map(hgById).filter(Boolean)})).filter(x=>x.members.length>=2);
     return c;
+  }
+
+  /* ---------- small-talk backstory: seeded per houseguest so it never contradicts itself ---------- */
+  // Grammar of every field is fixed so scenes can drop it into a sentence:
+  //   famrole "I'm {famrole}"   sib "my {…}"      house "I grew up in {house}"   kid "I {kid} as a kid"
+  //   fear "my biggest fear is {fear}"   dream "I want to {dream}"   embar "I once {embar}"
+  //   regret "my biggest regret is {regret}"   love "Honestly, {love}"   talent "Fun fact: {talent}"
+  //   peeve "I can't stand {peeve}"   comfort "my comfort food is {comfort}"   proud "I'm proud of {proud}"
+  const BIOS=new WeakMap();   // outside the saved game state on purpose
+  const POOLS={
+    fam:[['the oldest of three','my little brother'],['an only child','my cousin, who is basically my brother'],['the baby of four','my oldest sister'],['the middle kid of five','my younger sister'],['one of twins','my twin'],['the youngest of two','my big brother'],['the oldest of four','my youngest sister'],['the second of three','my older brother']],
+    house:['a loud house full of cousins','a quiet house where I spent a lot of time alone','a house where dinner at six was not optional','a house that always smelled like my grandma\'s cooking','a house with way too many pets','a house where everybody argued and nobody stayed mad','a house with one bathroom and six people'],
+    kid:['built forts in the backyard until it got dark','put on full shows for my family','memorized every song on the radio','collected rocks and gave them names','played pretend sports in the driveway','was obsessed with baking','took apart every remote control in the house','climbed everything I was told not to climb'],
+    fear:['being forgotten','letting my family down','ending up alone','being average','disappointing the people who believed in me','being the reason a team loses','looking back and wishing I had tried harder','heights, which I will deny on camera'],
+    dream:['open my own place someday','take my mom on a real vacation','buy my parents a house','write a book','travel for a full year without a plan','start a business with my best friend','finally learn to swim properly','be the person my little cousins brag about'],
+    embar:['walked into the wrong classroom and stayed for a whole week','called my teacher "mom" in front of everybody','fell off the stage at my own recital','waved at someone who was waving at the person behind me, three separate times','sent a text about my boss to my boss','got locked out of the house in a towel','laughed so hard at a funeral that I had to leave','introduced myself to the same person four times in one night'],
+    regret:['letting a good friendship fade','being too proud to say sorry','not taking a chance when I had one','not calling home more','giving up on something I was good at','trusting the wrong person with something big'],
+    love:['my last relationship ended because we wanted different things','I\'ve been burned by someone I trusted completely','I\'ve never had a really serious relationship, and I\'m picky about it','my ex still texts me on my birthday, and I never know what to do with that','I fall too fast and then act surprised when it hurts','I\'ve been the friend people tell their problems to, and never the one they pick'],
+    talent:['I can wiggle my ears independently','I can solve a Rubik\'s cube in under two minutes','I can do a scary good impression of a news anchor','I can fall asleep anywhere in about ninety seconds','I can name every state capital in order','I can burp the first line of the alphabet'],
+    peeve:['people who chew with their mouth open','wet towels on the bed','people who talk during movies','anyone who says "no offense" right before being offensive','slow walkers in a hallway','a sink full of dishes'],
+    comfort:['mac and cheese from a box','my grandma\'s soup','a really greasy breakfast sandwich','cold pizza at midnight','plain buttered noodles','anything with melted cheese'],
+    proud:['being the first one in my family to go this far from home','how hard I\'ve worked to get here','never quitting when it got ugly','raising myself up a little','how I show up for my friends']
+  };
+  const FAMILY_WORDS=/\b(brother|sister|sibling|twin|only child|mom|dad|mother|father|parent|grandm|grandp|raised)/i;
+  function bioFor(s,p){
+    let cache=BIOS.get(s);if(!cache){cache={};BIOS.set(s,cache);}
+    if(cache[p.id])return cache[p.id];
+    const salt=s.season?.name||'';
+    const idx=(f,n)=>hashStr(`${p.id}|${f}|${salt}`)%n;
+    const names=[p.firstName,p.lastName,p.displayName].filter(Boolean).map(x=>x.toLowerCase()).filter(x=>x.length>2);
+    const pr=notes(s);const mine=[];
+    [pr.backstories,pr.priorRelationships,pr.personalities].forEach(t=>sentences(t).forEach(sn=>{const l=sn.toLowerCase();if(names.some(n=>l.includes(n)))mine.push(sn);}));
+    const famKnown=FAMILY_WORDS.test(mine.join(' '));          // the user already wrote something about this person's family: stay generic
+    const f=POOLS.fam[idx('fam',POOLS.fam.length)];
+    const b={famrole:famKnown?'from a close family':f[0],sib:famKnown?'my family':f[1],house:famKnown?'a family that is a lot':POOLS.house[idx('house',POOLS.house.length)]};
+    ['kid','fear','dream','embar','regret','love','talent','peeve','comfort','proud'].forEach(k=>{b[k]=POOLS[k][idx(k,POOLS[k].length)];});
+    // A birthday during the season for a few houseguests (deterministic).
+    b.bdayWeek=hashStr(`${p.id}|bday|${salt}`)%7===0?2+hashStr(`${p.id}|bw|${salt}`)%10:null;
+    return cache[p.id]=b;
+  }
+
+  /* ---------- feed memory: who has talked, how deep, who is upset with whom ---------- */
+  // Lives only inside the feed generator (U). It is never written to the saved game.
+  const pairKey=(a,b)=>[a.id,b.id].sort().join('|');
+  const STRONG_TYPES=['Best Friends','Family','Bromance','Showmance','Close Friends','Allies','Mentor / Mentee','Secret Pair'];
+  function bondOf(U,a,b){
+    const k=pairKey(a,b);
+    if(U.bond[k])return U.bond[k];
+    const s=U.s,t=tone(s,a,b),r1=rel(s,a,b),r2=rel(s,b,a);
+    const strong=[r1.type,r2.type].some(x=>STRONG_TYPES.includes(x));
+    const fr=((r1.friendship||50)+(r2.friendship||50))/2;
+    // People the simulator already has as close friends start further along; nobody is promoted beyond it.
+    const depth=strong?2:(t==='close'?(fr>=80?2:1):(t==='tense'?0:(fr>=62?1:0)));
+    return U.bond[k]={n:0,warm:0,tension:0,depth,flirt:0,t0:t,over:null,last:-1,grew:false,fell:false};
+  }
+  function peekBond(U,a,b){return U.bond[pairKey(a,b)]||bondOf(U,a,b);}
+  const ftone=(U,a,b)=>peekBond(U,a,b).over||tone(U.s,a,b);
+  const FRIENDLY_KINDS=new Set(['social','fun','emotional','flirt','gossip','personal']);
+
+  function noteScene(U,c,hit){
+    const P=hit.P,list=P.list||[];
+    const scs=[hit.sc,...((hit.r&&hit.r.chained)||[])];
+    const small=list.length<=4;
+    const stamp=c._abs;
+    for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
+      const bd=bondOf(U,list[i],list[j]);bd.n+=(small?1:.25)*scs.length;bd.last=stamp;
+      scs.forEach(sc=>{if(FRIENDLY_KINDS.has(sc.kind)&&!(sc.fx&&sc.fx.tense))bd.warm+=small?.5:.1;});
+    }
+    scs.forEach(sc=>{
+      const fx=sc.fx||{};
+      const pairs=[];
+      const who=fx.who||'AB';
+      if(who==='all'){for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)pairs.push([list[i],list[j]]);}
+      else{const rs=who.split('').map(r=>P[r]).filter(Boolean);for(let i=0;i<rs.length;i++)for(let j=i+1;j<rs.length;j++)pairs.push([rs[i],rs[j]]);}
+      const mult=who==='all'&&list.length>4?.35:1;
+      pairs.forEach(([a,b])=>{
+        const bd=bondOf(U,a,b);
+        if(fx.warm)bd.warm+=fx.warm*mult;
+        if(fx.tense)bd.tension+=fx.tense*mult;
+        if(fx.heal){bd.tension=Math.max(0,bd.tension-fx.heal);if(fx.heal>=1.5)U.threads.forEach(t=>{if(t.open&&(t.type==='argument'||t.type==='rumor')&&((t.a===a.id&&t.b===b.id)||(t.a===b.id&&t.b===a.id)))t.open=false;});}
+        if(fx.flirt)bd.flirt+=fx.flirt;
+        if(fx.depth!=null)bd.depth=Math.max(bd.depth,fx.depth+1);
+        if(bd.tension>=3.2){bd.fellEver=true;}
+        if(bd.tension>=3.2&&!bd.fell){bd.fell=true;bd.over='tense';}
+        if(bd.fell&&bd.tension<.8){bd.fell=false;bd.over=bd.grew?'close':null;}
+        if(!bd.grew&&!bd.fell&&bd.t0!=='close'&&bd.n>=4&&bd.warm>=3&&bd.tension<1&&bd.depth>=2)bd.grew=true;
+        if(bd.grew&&!bd.fell)bd.over='close';
+      });
+      if(sc.marks&&P.A&&P.B){const bd=bondOf(U,P.A,P.B);if(sc.marks==='grew')bd.grewShown=true;if(sc.marks==='fell')bd.fellShown=true;}
+      if(sc.makes&&P[sc.makes.a||'A']&&P[sc.makes.b||'B']){
+        const label=fill(sc.makes.label,(hit.r&&hit.r.tok)||{});
+        if(label)U.threads.push({type:sc.makes.type,a:P[sc.makes.a||'A'].id,b:P[sc.makes.b||'B'].id,x:sc.makes.x&&P[sc.makes.x]?P[sc.makes.x].id:(P.X?P.X.id:null),label,abs:stamp,open:true,sc:sc.family});
+      }
+      if(hit.thread&&sc.resolves)hit.thread.open=false;
+      if(hit.thread&&sc.escalates)hit.thread.esc=(hit.thread.esc||0)+1;
+    });
+  }
+  function openThreads(U,c,type){
+    return U.threads.filter(t=>t.open&&t.type===type&&c._abs-t.abs>=240&&c._abs-t.abs<=6*1440);
+  }
+  // Tension fades a little each day; old threads quietly close.
+  function newDay(U){
+    U.dayN++;
+    Object.values(U.bond).forEach(b=>{b.tension=b.tension>.3?b.tension*.82:0;if(b.fell&&b.tension<.8){b.fell=false;b.over=b.grew?'close':null;}});
+    U.threads.forEach(t=>{if(t.open&&U.dayN*1440-t.abs>6*1440)t.open=false;});
+  }
+
+  /* ---------- after the season: what the feeds learned is written back to the relationships ---------- */
+  // Runs once, AFTER every competition, nomination, vote and jury decision has been simulated, so no result can change.
+  // Only existing numeric ratings move, by small clamped amounts, equally in both directions. Types and alliances are never touched.
+  const WB_KEYS=['friendship','trust','loyalty','respect','rivalry','attraction'];
+  function applyFeedback(s,U){
+    if(!s.relationships)return [];
+    const cap=(v,m)=>Math.max(-m,Math.min(m,v));
+    const changes=[];
+    Object.keys(U.bond).forEach(k=>{
+      const bd=U.bond[k];if(bd.n<2)return;
+      const [aId,bId]=k.split('|');
+      const ab=s.relationships?.[aId]?.[bId],ba=s.relationships?.[bId]?.[aId];
+      if(!ab||!ba||WB_KEYS.some(x=>typeof ab[x]!=='number'||typeof ba[x]!=='number'))return;
+      const d={friendship:0,trust:0,loyalty:0,respect:0,rivalry:0,attraction:0};
+      const w=Math.min(bd.warm,10);
+      d.friendship+=Math.min(3,w*.35);d.trust+=Math.min(2,w*.2);
+      if(bd.grew){d.friendship+=2;d.trust+=2;d.respect+=1;}
+      if(bd.fellEver){
+        const open=bd.fell?1.5:.5;         // a fight that was never repaired hurts more than one that was made up
+        d.friendship-=4*open;d.trust-=5*open;d.rivalry+=5*open;d.loyalty-=1.5*open;
+      }
+      const supported=ab.attraction>=25||ba.attraction>=25||ab.type==='Showmance'||ba.type==='Showmance';
+      if(bd.flirt>0&&supported)d.attraction+=Math.min(4,bd.flirt*1.5);
+      const out={};let any=false;
+      WB_KEYS.forEach(x=>{
+        const dv=Math.round(cap(d[x],8));if(!dv)return;
+        [ab,ba].forEach(r=>{r[x]=Math.max(0,Math.min(100,r[x]+dv));});
+        out[x]=dv;any=true;
+      });
+      if(any)changes.push({a:aId,b:bId,delta:out});
+    });
+    return changes;
   }
 
   /* ---------- scene machinery ---------- */
@@ -300,7 +460,7 @@
     ['B','I\'m tired too. We\'re all going crazy in here. // Fine. Let\'s just do them together and stop snapping.'],
     ['A','Okay. Truce. I\'ll wash, you dry. // Yeah, sorry. It\'s not even about the dishes.']
   ]);
-  S('card-game','fun','group',['Living Room','Backyard — Patio'],{when:c=>c.minute>=T(14)&&c.count>=4},[
+  S('card-game','fun','crowd',['Living Room','Backyard — Patio'],{size:[4,9],autoChorus:true,cluster:true,fx:{who:'all',warm:.3},when:c=>c.minute>=T(14)&&c.count>=4},[
     ['A','Okay, who\'s in? Loser has to do the dishes tonight. // Somebody deal, I\'m getting my revenge.'],
     ['B','Dealing! Nobody look at my cards. // You say that every time and then you lose.'],
     ['C','I don\'t even know the rules, can somebody explain it again? // I\'m in. I will absolutely cheat, just so we\'re clear.'],
@@ -311,7 +471,7 @@
     ['B','Oh, you\'re on. // You\'re going down.'],
     ['C','Somebody get snacks. If I\'m losing, I\'m eating.']
   ]);
-  S('pool-group','social','group',['Backyard — Pool'],{when:c=>c.minute>=T(11)&&c.minute<T(19)&&c.count>=4},[
+  S('pool-group','social','crowd',['Backyard — Pool'],{size:[6,11],autoChorus:true,cluster:true,fx:{who:'all',warm:.3},when:c=>c.minute>=T(11)&&c.minute<T(19)&&c.count>=4},[
     ['A','Okay, everybody in. Nobody\'s allowed to sit on the edge. // Who\'s getting in? Don\'t be boring.'],
     ['B','The water\'s freezing! You said it was warm! // Hold on, I\'m getting in slow. Don\'t splash me.'],
     ['C','Cannonball! Watch out! // Somebody push him in already.'],
@@ -321,7 +481,7 @@
     ['A','I\'m okay with that. My brain needs a break. // Fine, but if somebody starts whispering, we\'re all going to know.'],
     ['B','Pinky promise. First one to talk game gets thrown in.']
   ]);
-  S('group-dinner','social','group',['Kitchen','Backyard — Patio'],{when:c=>c.minute>=T(17,30)&&c.minute<T(21)&&c.count>=4},[
+  S('group-dinner','social','crowd',['Kitchen','Backyard — Patio'],{size:[7,13],autoChorus:true,fx:{who:'all',warm:.3},when:c=>c.minute>=T(17,30)&&c.minute<T(21)&&c.count>=4},[
     ['A','Dinner is ready! Everybody grab a plate. // Okay, I tried. It\'s not pretty but it\'s hot.'],
     ['B','It smells amazing. What is it? // Wait, is that real seasoning? Where did you find that?'],
     ['C','Don\'t ask questions, just eat. // I\'ll take a double. I haven\'t eaten since breakfast.'],
@@ -340,7 +500,7 @@
     ['B','Do that one. Please. // We\'re going to get in trouble for this.'],
     ['A','Worth it. // If we\'re getting in trouble, I want a camera on us.']
   ]);
-  S('getting-to-know','social','neutral',['Backyard — Patio','Living Room','Kitchen'],{when:c=>c.week<=5||c.count>=10},[
+  S('getting-to-know','personal','deep',['Backyard — Patio','Living Room','Kitchen'],{lvl:0,fx:{depth:0,warm:.8},when:c=>c.week<=6||c.count>=10},[
     ['A','Okay, we\'ve been in here and I realized I don\'t know anything real about you. // Tell me something about you that has nothing to do with this game.'],
     ['B','Wow, put me on the spot. Uh... I\'m a morning person, which is apparently a crime in here. // Okay, I hate cilantro. Like, to a medical degree.'],
     ['A','That\'s a crime, yes. // Ha, I could have guessed. You make a face every time somebody makes tacos.'],
@@ -397,7 +557,7 @@
     ['B','Okay, we\'ll do a full sweep. You check the dryer, I\'ll check the bedroom. // Fine. Take mine. Don\'t say I never gave you anything.'],
     ['A','You\'re a hero. A hero of laundry. // This is my lowest moment. Excited about a towel.']
   ]);
-  S('dance-party','fun','group',['Living Room','Backyard — Patio'],{when:c=>c.minute>=T(16)&&c.count>=5},[
+  S('dance-party','fun','crowd',['Living Room','Backyard — Patio'],{size:[7,13],autoChorus:true,fx:{who:'all',warm:.3},when:c=>c.minute>=T(16)&&c.count>=5},[
     ['A','Okay, nobody\'s allowed to sit down. We\'re doing a dance party. // Somebody put on something we can move to. I need to burn off this stress.'],
     ['B','I can\'t dance, you know that. // I\'m in, but I\'m not responsible for what my body does.'],
     ['C','Nobody can dance. That\'s the point! // Turn it up! Turn it up!'],
@@ -405,7 +565,7 @@
     ['B','I\'m dying. This is awful and I love it. // Somebody is going to fall and it\'s going to be me.'],
     ['C','Best night of the week. // I need water. I need a nap. I need to do this again tomorrow.']
   ]);
-  S('storytime','social','close',['Backyard — Hammock','Bedroom','Kitchen'],{when:any},[
+  S('storytime','social','close',['Backyard — Hammock','Bedroom','Kitchen'],{fx:{warm:.6},when:any},[
     ['A','Okay, you have to tell me your most embarrassing story. I\'ll go second. // I\'ll trade you: you tell me your worst date story, I\'ll tell you mine.'],
     ['B','No way. You first. // Oh no. You\'re going to laugh.'],
     ['A','Fine. I once walked into a glass door at a restaurant. In front of everyone. In a suit. // I fell asleep on a first date. In the middle of the meal.'],
@@ -421,7 +581,7 @@
     ['B','That\'s a good dream. Let\'s keep it alive. // See, now I want to win more.'],
     ['A','Me too. That\'s the problem. // Okay, enough. If I think about it too much, I\'ll jinx it.']
   ]);
-  S('snoring','drama','tense',['Bedroom','Kitchen'],{when:c=>c.minute<T(13)},[
+  S('snoring','drama','tense',['Bedroom','Kitchen'],{fx:{tense:.5},when:c=>c.minute<T(13)},[
     ['A','I need you to know I didn\'t sleep at all last night. // Okay, I have to bring something up and I need you not to get defensive.'],
     ['B','What did I do? I was asleep! // Defensive about what?'],
     ['A','That\'s the thing. You were asleep and I wasn\'t, because of the noise. // The snoring. It\'s unreal. It\'s like a chainsaw.'],
@@ -430,7 +590,7 @@
     ['B','Wow. Okay. Maybe the bed placement is the issue. // Fine. I\'ll sleep on the couch. Happy?'],
     ['A','I\'m not trying to start a fight. I\'m just tired. // I don\'t want the couch, I want earplugs.']
   ]);
-  S('would-you-rather','fun','group',['Living Room','Backyard — Patio','Backyard — Pool'],{when:c=>c.count>=4&&c.minute>=T(13)},[
+  S('would-you-rather','fun','crowd',['Living Room','Backyard — Patio','Backyard — Pool'],{size:[5,10],autoChorus:true,cluster:true,fx:{who:'all',warm:.3},when:c=>c.count>=4&&c.minute>=T(13)},[
     ['A','Okay, game time. Would you rather give up coffee forever or never see the sun again? // Would you rather be locked in the HOH room all week or have the best bed in the house and no say in anything?'],
     ['B','Coffee. Obviously. I\'d choose the sun. I\'m not a monster. // Oh, that\'s so easy. The HOH room. Every time.'],
     ['C','Wait, you\'d give up coffee? You\'re lying. You\'d crack in two days. // That\'s not a real choice. Give us a hard one.'],
@@ -447,7 +607,7 @@
     ['A','Cheese it is. And hot sauce. // You\'re right. Cheese. Quick.'],
     ['B','If we get food poisoning, I\'m blaming you. // Honestly it smells better already.']
   ]);
-  S('house-meeting-food','drama','group',['Kitchen','Living Room'],{when:c=>c.count>=5&&c.minute>=T(10),groupTense:true},[
+  S('house-meeting-food','drama','crowd',['Kitchen','Living Room'],{size:[5,10],autoChorus:true,groupTense:true,fx:{tense:.6},when:c=>c.count>=5&&c.minute>=T(10)},[
     ['A','Can we talk about the food? Because somebody ate all of the stuff I was saving. // Okay, who finished the snacks? I\'m not mad. I\'m just disappointed.'],
     ['B','Why does everybody always look at me? // Don\'t look at me. I haven\'t touched anything.'],
     ['C','It\'s a shared kitchen. Calm down. // We\'re all hungry. It\'s a stressful situation.'],
@@ -489,7 +649,7 @@
   ]);
 
   /* ===== romance, gossip, friction ===== */
-  S('flirt-pool','flirt','flirt',['Backyard — Pool','Backyard — Hot Tub','Backyard — Hammock'],{when:any},[
+  S('flirt-pool','flirt','flirt',['Backyard — Pool','Backyard — Hot Tub','Backyard — Hammock'],{flirtMax:1,fx:{flirt:1,warm:.6,depth:0},when:any},[
     ['A','You\'re staring. // I can feel you looking at me.'],
     ['B','I am not. I\'m looking at the sky. Behind you. Which happens to have you in it. // Maybe. Is that a problem?'],
     ['A','Smooth. Very smooth. // That\'s the worst line I\'ve ever heard and I\'m kind of into it.'],
@@ -500,7 +660,7 @@
     ['B','It won\'t. We\'re good. I\'ll say it again: we\'re good. // Whatever happens, I\'m glad I met you in here.'],
     ['A','Okay, now you\'re making me blush. // Stop. You\'re going to make me cry on a pool chair.']
   ]);
-  S('flirt-kitchen','flirt','flirt',['Kitchen','Living Room','Bedroom'],{when:c=>c.minute>=T(10)},[
+  S('flirt-kitchen','flirt','flirt',['Kitchen','Living Room','Bedroom'],{flirtMax:1,fx:{flirt:1,warm:.6,depth:0},when:c=>c.minute>=T(10)},[
     ['A','Can I borrow your shirt? Mine\'s dirty. // Come sit with me, I\'m bored.'],
     ['B','You can borrow my shirt, but I want it back. And a thank you. // Bored with me or just bored?'],
     ['A','Just you. Obviously. // Definitely with you. You\'re the only fun person in this house.'],
@@ -509,7 +669,7 @@
     ['B','You\'re making it hard to not like you. // That\'s dangerous. Careful.'],
     ['A','Who says I\'m trying not to? // Good. Don\'t stop.']
   ]);
-  S('crush-secret','flirt','flirt',['Bathroom','Bedroom','Storage Room'],{when:late},[
+  S('crush-secret','flirt','flirt',['Bathroom','Bedroom','Storage Room'],{flirtMin:1,needDepth:1,fx:{flirt:1,warm:1.2,depth:2},when:c=>c.minute>=T(20)},[
     ['A','Okay, I need to ask you something and you can\'t make it weird. // Be honest with me. What are we doing?'],
     ['B','Uh-oh. That\'s a real scary opening. // I\'ve been wondering the same thing, actually.'],
     ['A','I like you. Like, more than I should in a game like this. // I just don\'t want to pretend this is nothing.'],
@@ -544,7 +704,7 @@
     ['B','It\'s true. We should do something nice for {X}. // I feel like {X} doesn\'t hear that enough.'],
     ['A','Let\'s make something for dinner. // We should tell {X} that. Today.']
   ]);
-  S('petty-argument','drama','tense',['Kitchen','Living Room','Backyard — Patio'],{when:c=>c.minute>=T(10)},[
+  S('petty-argument','drama','tense',['Kitchen','Living Room','Backyard — Patio'],{fx:{tense:1.4},makes:{type:'argument',label:'what happened between us earlier'},when:c=>c.minute>=T(10)},[
     ['A','Can we talk? Because I\'m getting a weird vibe from you lately. // I need to clear the air with you.'],
     ['B','What vibe? I\'m the same as I\'ve always been. // Go ahead. I\'m listening, but I\'m not going to be attacked.'],
     ['A','You\'ve been short with me and I don\'t know why. // You blew me off yesterday and then acted like nothing happened.'],
@@ -555,7 +715,7 @@
     ['B','I\'m not saying that. I\'m saying I need space. // Neither do I. I just need you to stop acting like I\'m the problem.'],
     ['A','Fine. Space. But we\'re not done talking about this. // Okay. I\'m going to go cool off.']
   ]);
-  S('confront-trust','drama','tense',['Living Room','Backyard — Patio','Kitchen'],{when:c=>c.week>=2},[
+  S('confront-trust','drama','tense',['Living Room','Backyard — Patio','Kitchen'],{fx:{tense:1.2},makes:{type:'rumor',label:'what you said about me'},when:c=>c.week>=2},[
     ['A','I heard something and I want to hear it from you. // Somebody told me you said something about me.'],
     ['B','Heard what? From who? // I haven\'t said anything. Who told you?'],
     ['A','It doesn\'t matter who. Did you say it or not? // I\'m not telling. But it sounded exactly like you.'],
@@ -566,7 +726,7 @@
     ['B','Fair. I\'m sorry. I should\'ve come to you. // I\'m sorry. I didn\'t mean it like that.'],
     ['A','Next time, come to me first. I mean it. // Okay. We\'re good. But don\'t do it again.']
   ]);
-  S('big-blowup','drama','group',['Living Room','Kitchen'],{when:c=>c.count>=5,groupTense:true},[
+  S('big-blowup','drama','crowd',['Living Room','Kitchen'],{size:[5,10],autoChorus:true,groupTense:true,fx:{tense:1.4},when:c=>c.count>=5},[
     ['A','Everybody in this house is whispering and I\'m sick of it! // Can somebody tell me why every conversation stops when I walk in?'],
     ['B','Nobody\'s whispering about you. You\'re being dramatic. // Calm down, no one\'s doing anything.'],
     ['C','I don\'t know why we\'re doing this right now. // You can\'t just yell at everybody.'],
@@ -576,7 +736,7 @@
     ['A','Fine. I\'m done. // I\'m just tired of being left out.'],
     ['B','Nobody\'s leaving you out. Come sit down. // We\'ll talk later, when everybody\'s calmer.']
   ]);
-  S('apology','emotional','frenemy',['Backyard — Patio','Bedroom','Kitchen'],{when:any},[
+  S('apology','emotional','frenemy',['Backyard — Patio','Bedroom','Kitchen'],{fx:{heal:1.8,warm:1},when:any},[
     ['A','Do you have a second? I owe you an apology. // I\'ve been feeling bad about yesterday.'],
     ['B','You don\'t have to. // Okay. I\'m listening.'],
     ['A','I do. I was out of line and I took everything out on you. // I snapped and it wasn\'t fair. This place is getting to me.'],
@@ -584,7 +744,7 @@
     ['A','I know. I\'m sorry. I like having you in my corner. // I never want to be the person who makes this place worse.'],
     ['B','You\'re not. We\'re good. Come here. // We\'re good. Let\'s just let it go.']
   ]);
-  S('jealous','drama','frenemy',['Bedroom','Living Room','Kitchen'],{x:'liked',when:any},[
+  S('jealous','drama','frenemy',['Bedroom','Living Room','Kitchen'],{x:'liked',fx:{tense:.7},when:any},[
     ['A','I\'m just going to say it. It seems like you\'re spending a lot of time with {X} lately. // I noticed you and {X} have been inseparable.'],
     ['B','Are you jealous? Seriously? // So? We\'re hanging out. That\'s allowed.'],
     ['A','No! Maybe a little. I just feel like I\'m not in the loop anymore. // I\'m not jealous. I\'m just saying it feels different.'],
@@ -695,7 +855,7 @@
     ['A','I know. I\'m going to use it. I\'m going to win the veto. // Okay. Okay. You\'re right.'],
     ['B','That\'s the plan. And I\'ll do whatever I can to help. // Good. Take a walk. Come find me in ten.']
   ]);
-  S('nominee-blowup','drama','hohnom',['HOH Room','Living Room','Backyard — Patio'],{when:c=>c.hasNoms&&c.hoh&&!c.vetoDone,needTense:true},[
+  S('nominee-blowup','drama','hohnom',['HOH Room','Living Room','Backyard — Patio'],{fx:{tense:1.2},when:c=>c.hasNoms&&c.hoh&&!c.vetoDone,needTense:true},[
     ['A','You and I need to talk. Now. // Got a minute? Because I have a lot to say.'],
     ['B','I\'m listening, but I\'m not going to be yelled at. // I figured you\'d come find me.'],
     ['A','You put me on the block after everything I\'ve done for you in this game! // I\'m not going to pretend I\'m okay with this.'],
@@ -730,7 +890,7 @@
     ['B','If you win, you better remember me. // Everyone\'s a liar in veto week.'],
     ['A','I\'ll remember. Cross my heart. // Ha. We\'ll see who wins and who cries.']
   ]);
-  S('veto-day-morning','social','group',['Kitchen','Living Room'],{when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
+  S('veto-day-morning','social','crowd',['Kitchen','Living Room'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
     ['A','Is it today? Is the veto today? My stomach hurts. // Did anybody sleep? I\'m wrecked.'],
     ['B','Pretty sure it\'s today. They always do it when you least expect. // I barely slept. I kept running through every possible comp.'],
     ['C','Just don\'t think about it. Eat something. // Whoever\'s playing, please eat. You can\'t compete on a coffee and a granola bar.'],
@@ -738,7 +898,7 @@
     ['B','You\'re not fine. It\'s okay. // We\'re all freaking out. It\'s a thing.'],
     ['C','Good luck to everybody. Seriously. May the best person win. // And may it not be anybody who\'s going to ruin my week.']
   ]);
-  S('veto-day-morning-b','social','group',['Kitchen','Backyard — Patio'],{when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
+  S('veto-day-morning-b','social','crowd',['Kitchen','Backyard — Patio'],{size:[4,8],autoChorus:true,when:c=>c.day==='Saturday'&&c.minute<T(14)&&c.count>=4},[
     ['A','Does anybody know what time it is? Today feels like it\'s going to be a big one. // I woke up feeling like something\'s about to happen.'],
     ['B','It\'s veto day. Everything feels like that on veto day. // That\'s just nerves. It\'s always like that.'],
     ['C','I\'m just going to eat as much as I can. You can\'t play a comp on an empty stomach. // I don\'t care about anything until I\'ve had a coffee.'],
@@ -814,7 +974,7 @@
     ['A',povUse(c,['There are a couple of ways to play this, and I\'m leaning toward using it. Not telling anybody yet. // I\'m going to use the veto, I think. But I\'m keeping it to myself until the ceremony.','I\'m going to use it on myself. I\'m keeping it quiet until the ceremony. // I\'m taking myself down. I just have to get through the next day without smiling.'],'I don\'t think I\'m going to use it. That\'s going to upset people, but I have to protect myself. // My plan is not to use it. I\'m going to let everybody sweat.')],
     ['A',c.povOnBlock?'Last night I thought I might be going home. Tonight I\'m sleeping like a baby. // I\'m not nervous anymore, which is such a good feeling.':'The nice part is I don\'t have to be nervous this week. The scary part is everybody wants something. // I\'m going to sleep so well tonight.']
   ]);
-  S('post-ceremony','strategy','any',['Bedroom','Backyard — Patio','Living Room'],{when:c=>c.vetoDone&&c.day==='Monday',povNotInScene:true},(c)=>[
+  S('post-ceremony','strategy','any',['Bedroom','Backyard — Patio','Living Room'],{when:c=>c.vetoDone&&c.day==='Monday',povNotInScene:true,replNotInScene:true},(c)=>[
     ['A',c.vetoUsed?'I did not see that coming. {pov} actually used it. // So {pov} used the veto. I need a second to process.':'And {pov} didn\'t use it. So nothing changes. // Wow. {pov} just kept it. I thought something would happen.'],
     ['B',c.vetoUsed?'I know. The whole room went silent. // It\'s going to change everything for the vote.':'Honestly, I was ready for a shakeup. // I guess it\'s still the same two sitting there.'],
     ['A',c.repl?'And now {repl} is on the block. That\'s going to be a mess. // So {repl} goes up. How does that change the numbers?':'So now we count votes. // Now it\'s about votes.'],
@@ -822,7 +982,7 @@
     ['A','Let\'s not freak out. We\'ll talk to people one at a time. // Okay. We\'ll split up and see who\'s who.'],
     ['B','Sounds good. Keep it quiet.']
   ]);
-  S('post-ceremony-b','strategy','any',['Bedroom','Backyard — Patio','Kitchen'],{when:c=>c.vetoDone&&c.day==='Monday',povNotInScene:true},(c)=>[
+  S('post-ceremony-b','strategy','any',['Bedroom','Backyard — Patio','Kitchen'],{when:c=>c.vetoDone&&c.day==='Monday',povNotInScene:true,replNotInScene:true,hohNotInScene:true},(c)=>[
     ['A',c.vetoUsed?'Okay, that was a shock. I thought {pov} was going to stay out of it. // So that happened. {pov} used the veto.':'I\'m relieved and annoyed at the same time. {pov} kept everything the same. // So {pov} didn\'t use it. Everybody exhale.'],
     ['B',c.vetoUsed?'Did you see {hoh}\'s face? Pure panic. // I think the HOH is going to lose sleep tonight.':'It\'s weirdly anticlimactic. I was expecting drama. // I\'m glad. A quiet week is a good week.'],
     ['A',c.repl?'And now {repl} has to deal with being on the block. That\'s going to be rough. // Poor {repl}. That\'s going to shake things up.':'So it\'s still the same two. We know where the votes are, I guess. // We know what we\'re dealing with now.'],
@@ -927,7 +1087,7 @@
     ['B','It\'s fine. We\'re still good. // It\'s a game. We both know that.'],
     ['A','Just checking. I\'d never want this to get weird. // Okay. That\'s a relief.']
   ]);
-  S('alliance-meet','alliance','alliance',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{when:c=>c.alliances.length>0},(c,P)=>[
+  S('alliance-meet','alliance','alliance',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{noNoms:true,when:c=>c.alliances.length>0},(c,P)=>[
     ['A','Okay, everybody, close the door. Quick check-in about {ally}. // Let\'s keep this short. {ally}, everybody good?'],
     ['B','I\'m good. Is everybody on the same page for the week? // I\'m good, but I want to make sure none of us are being picked off.'],
     ['C','I haven\'t heard anything. But I also don\'t think we should get comfortable. // I\'m hearing a lot of nonsense out there. We should compare notes.'],
@@ -938,7 +1098,7 @@
     ['B','Deal. // Group promise. We\'re solid.'],
     ['C','Solid. Now somebody leave first so it doesn\'t look weird.']
   ]);
-  S('alliance-hoh','alliance','alliance',['HOH Room'],{when:c=>c.hoh&&!c.hasNoms&&c.hohNoms.length>=2&&c.alliances.some(x=>x.members.some(m=>m.id===c.hoh.id)&&x.members.length>=3),hohAlliance:true},[
+  S('alliance-hoh','alliance','alliance',['HOH Room'],{when:c=>c.hoh&&!c.hasNoms&&c.hohNoms.length>=2&&c.alliances.some(x=>x.members.some(m=>m.id===c.hoh.id)&&x.members.length>=3),hohAlliance:true,noHohNoms:true},[
     ['A','Thanks for coming up, guys. This stays in here. // Okay, close the door. I want honest opinions.'],
     ['B','Congrats again. Seriously. What\'s the plan? // Okay, you have the power now. What do you need from us?'],
     ['A','I\'m not nominating anyone from {ally}. That\'s a promise. // I want to keep the group safe. No one from {ally} goes up.'],
@@ -964,7 +1124,7 @@
     ['B','Then we deal with it. But we\'ll know before it matters. // We\'ll all be on the same page. Nobody flips.'],
     ['C','Right. Now everybody act normal. // Let\'s not whisper in the same room all day.']
   ]);
-  S('alliance-hoh-friction','drama','allyhohnom',['HOH Room','Bedroom','Backyard — Patio'],{when:c=>c.hasNoms&&!c.vetoDone,needAllyHohNom:true},[
+  S('alliance-hoh-friction','drama','allyhohnom',['HOH Room','Bedroom','Backyard — Patio'],{fx:{tense:.6},when:c=>c.hasNoms&&!c.vetoDone,needAllyHohNom:true},[
     ['A','So we\'re in {ally} together and you still put me on the block. // I need to understand something. I\'m in your alliance and I\'m up.'],
     ['B','It\'s not about the alliance. It\'s about this week. // I know how it looks. I had to make a decision.'],
     ['A','That\'s not a good enough answer. // Do you realize what that tells everybody else about us?'],
@@ -989,7 +1149,7 @@
     ['A','If I get the chance, I\'d like to deal with that. // I\'m not saying anything yet. Just keep it in mind.'],
     ['B','I\'m with you. When the time comes, just tell me. // Noted. I\'ll watch for it.']
   ]);
-  S('rumor-mill','strategy','group',['Living Room','Kitchen','Backyard — Patio'],{when:c=>c.week>=2&&c.count>=6&&c.hasNoms},[
+  S('rumor-mill','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[4,7],autoChorus:true,cluster:true,when:c=>c.week>=2&&c.count>=6&&c.hasNoms},[
     ['A','So I heard something and I don\'t love it. // Okay, I don\'t want to start anything, but I heard people saying things about the vote.'],
     ['B','What did you hear? // From who? Because everybody\'s making stuff up.'],
     ['C','Everybody\'s paranoid. Nobody knows anything. // I think we\'re all hearing the same three rumors.'],
@@ -1129,7 +1289,7 @@
     ['A','From now on everyone\'s a suspect. // I\'m going to be looking at everyone differently.'],
     ['B','Same. Be careful what you say.']
   ]);
-  S('self-evict-react','react','any',['Living Room','Bedroom','Kitchen'],{when:c=>!!c.selfEvicted&&c.day==='Friday',needSelf:true},[
+  S('self-evict-react','react','any',['Living Room','Bedroom','Kitchen'],{when:c=>!!c.selfEvicted&&c.day==='Friday',needSelf:true,hohNotInScene:true},[
     ['A','I can\'t believe {selfev} just walked out. Like, left. // So {selfev} is gone? Just like that?'],
     ['B','I know. I didn\'t see it coming at all. // I\'m in shock. Nobody even said goodbye.'],
     ['A','What does that mean for the nominations? // Was it because of the nominations? I feel awful.'],
@@ -1149,7 +1309,7 @@
     ['A','I\'m not mad. But I\'m going to remember. // Do you think it\'s because of first impressions?'],
     ['B','Probably. First impressions are everything. // I don\'t know. I just hope it doesn\'t come back on us.']
   ]);
-  S('temp-react','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>c.tempCompDone&&c.tempWinner&&c.tempLoser&&c.day==='Friday'&&c.minute<T(14),needTemp:true},[
+  S('temp-react','react','any',['Living Room','Kitchen','Backyard — Patio'],{when:c=>c.tempCompDone&&c.tempWinner&&c.tempLoser&&c.day==='Friday'&&c.minute<T(14),needTemp:true,hohNotInScene:true},[
     ['A','So {tempwin} won the competition and is safe. And {temploser} is going up. // That competition was brutal. {tempwin} is immune and {temploser} is a nominee.'],
     ['B','I feel terrible for {temploser}. That\'s a nightmare. // {tempwin} looked so calm. I\'m jealous.'],
     ['A','Do you think {hoh} will go after {temploser} too? // This changes everything about the nominations.'],
@@ -1271,11 +1431,1006 @@
   ];
   const OPEN_OK=new Set(['social','fun','gossip','emotional','flirt']);
 
+  /* ===== personal conversations: each pair goes one step deeper every time they really talk ===== */
+  // lvl 0 = barely know each other, 1 = family & childhood, 2 = fears, exes, regrets, 3 = the hard stuff.
+  const evening=c=>c.minute>=T(11);
+  S('first-real-chat','personal','deep',['Backyard — Patio','Kitchen','Living Room','Backyard — Lounge chairs'],{lvl:0,fx:{depth:0,warm:1},when:any},[
+    ['A','We have been living in the same house for how long and I don\'t think we\'ve had one real conversation. // Can I be honest? I realized I don\'t actually know anything about you.'],
+    ['B','Ha, you\'re right. We always end up in a group. // That\'s true. It\'s always twelve people talking at once in here.'],
+    ['A','So, what was your house like growing up? // Okay, start from the top. What\'s your family like?'],
+    ['B','I grew up in {B.house}. Honestly, it shaped everything about me. // I\'m {B.famrole}, which explains a lot about me.'],
+    ['A','Okay, that explains so much. // That makes sense. You\'ve got that energy.'],
+    ['B','Is that a good thing? // Wait, what kind of energy?'],
+    ['A','Good. You\'re comfortable taking up space, but you notice when other people don\'t. // Good. You listen. Most people in here are just waiting for their turn to talk.'],
+    ['B','Huh. Nobody\'s ever put it like that. Thank you. // Okay, now I\'m flattered and suspicious.'],
+    ['A','Don\'t be suspicious, I\'m just being nice. For once. // I mean it! Okay, your turn. Ask me something.'],
+    ['B','What\'s the weirdest thing about you that nobody here knows yet? // Okay, what\'s your family like?'],
+    ['A','{A.talent}. That\'s the party trick. It has never once made anybody cool. // I\'m {A.famrole}, so yes, I have strong opinions about who gets the last slice of pizza.'],
+    ['B','Stop. I need to see that. Do it at dinner tonight. // Ha! That explains how you eat. You protect your plate.'],
+    ['A','Ten bucks says I get a round of applause. // I do protect my plate. I have no shame about it.'],
+    ['B','I like this. We should do this more. Just talk about nothing. // Okay, good. I\'m glad we did this.'],
+    ['A','Agreed. Less strategy, more normal human stuff. // Same. I needed a break from the game talk.']
+  ]);
+  S('first-real-chat-b','personal','deep',['Backyard — Hammock','Bedroom','Kitchen'],{lvl:0,fx:{depth:0,warm:1},when:any},[
+    ['A','Okay, rapid-fire. I\'m going to ask you ten questions and you can\'t overthink them. // Game: three questions each, no passing. Ready?'],
+    ['B','Oh no. Fine. Go. // This feels like a trap. Okay, go.'],
+    ['A','Comfort food. // Pet peeve. // First thing you\'re eating when you leave.'],
+    ['B','{B.comfort}. Don\'t judge me. // {B.peeve}. I will lose my mind. // Honestly? {B.comfort}.'],
+    ['A','That\'s a really good answer. Mine\'s {A.comfort}. // Ha! Oh, that\'s mine too. Mostly. Mine\'s {A.comfort}.'],
+    ['B','Pet peeve. Go. // Okay, you. Pet peeve.'],
+    ['A','{A.peeve}. I can\'t even sit near it. // {A.peeve}. I know, I\'m dramatic. I don\'t care.'],
+    ['B','We\'re going to have a problem in this house, then. // Oh, that\'s a good one. I\'m with you on that.'],
+    ['A','Biggest thing you miss from home? // Okay, last one. Who do you miss the most right now?'],
+    ['B','My bed. And my phone, but I\'m trying not to say that out loud. // My family. All of them. Even the annoying ones.'],
+    ['A','Same. Okay, that was fun. I know you better than I did ten minutes ago. // See, now that I know that, I feel like we\'re actually friends.'],
+    ['B','It\'s the little stuff that matters. Do this again tomorrow? // Weird that it took a game of twenty questions for me to like you more.'],
+    ['A','Absolutely. I\'ll come up with better questions. // Ha, thanks. I think.']
+  ]);
+  S('hobbies-chat','personal','deep',['Backyard — Patio','Living Room','Kitchen','Bedroom'],{lvl:0,fx:{depth:0,warm:1},when:any},[
+    ['A','What do you do when you\'re not in a house with seventeen people and no phone? // I\'ve been wondering what your normal life looks like.'],
+    ['B','Honestly? Not much. I work, I see my friends, I sleep. This is the most social I\'ve ever been. // Ha, normal? I\'m always on the go. Nothing relaxing.'],
+    ['A','That sounds peaceful, actually. // Okay, but what do you do for fun?'],
+    ['B','When I was a kid I {B.kid}. I guess I never really grew out of it. // I {B.kid} when I was little, so now I just do a grown-up version of that.'],
+    ['A','That\'s adorable. I love it. // Wait, that\'s the best answer I\'ve heard in here.'],
+    ['B','What about you? What did you do as a kid? // Okay, don\'t make me do all the talking. What\'s yours?'],
+    ['A','I {A.kid}. My family thought I was a little weird. // I {A.kid}. I\'m surprised I turned out normal. Am I normal? Don\'t answer that.'],
+    ['B','I would have been your friend. Immediately. // Normal is overrated. You\'re fine.'],
+    ['A','Okay, that means a lot. I don\'t say this to many people in here. // See, this is why I wanted to sit with you.'],
+    ['B','We should do something together out here tomorrow. // Next time, bring the stories. I like them.'],
+    ['A','Deal. // Deal. I have a lot of them.']
+  ]);
+  S('family-talk','personal','deep',['Backyard — Patio','Bedroom','Kitchen','Backyard — Lounge chairs'],{lvl:1,fx:{depth:1,warm:1.2},when:any},[
+    ['A','Do you ever think about what your family is doing right now? // I got a little emotional in the diary room today. I was thinking about home.'],
+    ['B','All the time. I wonder if they\'re watching. // Same. I try not to think about it, and then I think about nothing else.'],
+    ['A','I\'m {A.famrole}, and the quiet in here is the strangest part for me. // I grew up in {A.house}. So the silence in here is weird for me.'],
+    ['B','I\'m {B.famrole}. I talk to {B.sib} every single day. I miss that more than anything. // I know that feeling. I\'d give anything to hear {B.sib} complain about something stupid.'],
+    ['A','Are you close with everybody? // Do you get along with your family?'],
+    ['B','Mostly. We fight, we make up, we pretend nothing happened. That\'s our whole system. // We\'ve had our moments, but they\'re mine. I\'d do anything for them.'],
+    ['A','That sounds healthy. My family is more like a group chat that never ends. // That sounds like mine. Loud and complicated.'],
+    ['B','What would they say about you if I asked them? // What do they think you\'re doing in here?'],
+    ['A','That I\'m too trusting. That I should watch out for people. // They\'d say I\'d cry on the first day and then win. Neither of those has been confirmed.'],
+    ['B','Are you? Too trusting? // You haven\'t cried. Yet.'],
+    ['A','Sometimes. I\'m trying to figure out who\'s worth it in here. // Give it time. This house has a lot of onions.'],
+    ['B','Well, I\'m glad you told me. I think I like you more now. // Ha. Okay. Whatever happens, I\'m glad we\'re talking.']
+  ]);
+  S('childhood-stories','personal','deep',['Backyard — Hammock','Bedroom','Living Room','Backyard — Pool'],{lvl:1,fx:{depth:1,warm:1.3},when:any},[
+    ['A','Tell me something about little you. I\'m curious. // Okay, what were you like as a kid?'],
+    ['B','I was a handful. I {B.kid}, and then I\'d act like I didn\'t. // I was shy until I wasn\'t. Then I never stopped talking. I {B.kid}.'],
+    ['A','I can absolutely see it. // That tracks. You haven\'t changed.'],
+    ['B','What about you? Were you the good kid or the problem? // I need to know. Good kid or troublemaker?'],
+    ['A','Honestly, both. I {A.kid}. My mom still tells people that story. // Good kid on the outside. Chaos inside. I {A.kid}.'],
+    ['B','That\'s so cute. I need to meet your family after this. // Okay, now I want to see a photo. Is that allowed? Can we ask?'],
+    ['A','They would love you. Seriously. My mom collects people like that. // Ha! If we make it out, I\'ll show you everything.'],
+    ['B','What\'s the thing you were proudest of back then? // Do you think the kid version of you would be proud of you now?'],
+    ['A','I think so. I\'m a little scared the kid version would ask why I\'m lying in a house full of cameras. // I hope so. She\'d definitely think this was the coolest thing ever.'],
+    ['B','Mine would be screaming. Like, nonstop. // Mine would be asking where the snacks are.'],
+    ['A','This is the nicest conversation I\'ve had in a week. // I don\'t want to go back inside. This is better.']
+  ]);
+  S('embarrassing-swap','fun','deep',['Kitchen','Backyard — Pool','Bedroom','Living Room'],{lvl:1,fx:{depth:1,warm:1.2},when:any},[
+    ['A','Tell me your most embarrassing moment. Right now. No filter. // Okay, I need a story. Embarrassing. The worse the better.'],
+    ['B','Oh no. Okay. I once {B.embar}. Every time I think about it, I want to disappear. // I can\'t believe I\'m telling you this. I once {B.embar}.'],
+    ['A','Stop. No. You did not. // I\'m dead. I\'m actually dead.'],
+    ['B','I did! And the worst part is people still bring it up. // I did. Everybody saw it. Nobody has ever let me forget.'],
+    ['A','Okay, okay, that\'s bad. But I can top it. I once {A.embar}. // Fine. You win nothing, because I once {A.embar}.'],
+    ['B','Wait, are you kidding me? That\'s so much worse! // Okay, no. You win. You absolutely win.'],
+    ['A','I know! I\'ve never told anyone in here. // I know. It\'s a gift and a curse.'],
+    ['B','I\'m taking that to the grave. Or to the finale. // That\'s staying in this room. I promise. Unless I need leverage.'],
+    ['A','Don\'t you dare use that as leverage. // Ha! You\'re a monster. I love it.'],
+    ['B','I\'m kidding. Mostly. This is the most fun I\'ve had in days. // I\'m kidding. You\'re safe.']
+  ]);
+  S('dreams-future','personal','deep',['Backyard — Hammock','Backyard — Lounge chairs','Bedroom','Backyard — Patio'],{lvl:1,fx:{depth:1,warm:1.2},when:evening},[
+    ['A','If you win this, what\'s the first thing you do? // Be honest. What would you actually do with the money?'],
+    ['B','Pay off everything I owe, then breathe. After that, I want to {B.dream}. // I\'ve got a whole list. Number one, I want to {B.dream}.'],
+    ['A','That\'s a real answer. I like that. // See, I knew you had a plan.'],
+    ['B','What about you? What\'s the dream? // Okay, you\'re up. And don\'t say "be happy." Be specific.'],
+    ['A','I want to {A.dream}. I\'ve never said that out loud to anyone. // I want to {A.dream}. It sounds small, but it\'s everything to me.'],
+    ['B','It doesn\'t sound small at all. It sounds like you. // Okay, I love that. I would help you do it.'],
+    ['A','Thank you. It\'s weird how being in here makes you look at your life from outside. // Right? It makes you realize what actually matters.'],
+    ['B','Exactly. I used to think I wanted a big flashy life. Now I want someone to come home to. // I think I\'ve been chasing the wrong things for a long time.'],
+    ['A','That\'s deep for a Wednesday. // Okay, that\'s a lot for a patio.'],
+    ['B','Ha! This house makes philosophers of us all. // Blame the lack of phones.'],
+    ['A','If we both get to the end, we should talk about this again. // We\'re going to remember this conversation. I can feel it.']
+  ]);
+  S('past-relationships','personal','deep',['Bedroom','Backyard — Hammock','Backyard — Hot Tub','Living Room'],{lvl:2,fx:{depth:2,warm:1.4},when:evening},[
+    ['A','Can I ask you something personal? You can say no. // Do you mind if I ask about relationships? I\'m just curious.'],
+    ['B','Go ahead. I\'ve got nothing to hide. // Sure. I\'m an open book, apparently.'],
+    ['A','Are you seeing somebody back home? Or have you been? // What\'s your love life like when you\'re not on TV?'],
+    ['B','Honestly, {B.love}. It still follows me. // It\'s a long story. Honestly, {B.love}.'],
+    ['A','I\'m sorry. That sounds hard. // Wow. I had no idea.'],
+    ['B','It\'s okay. I\'m better now. I just hate that it makes me guarded with people. // I don\'t talk about it. It\'s weird that I\'m telling you.'],
+    ['A','I get it. Honestly, {A.love}. // I get that completely. Mine\'s similar. {A.love}.'],
+    ['B','Wow. We should be a support group. // I\'m sorry. You deserve better.'],
+    ['A','Ha, a support group in the Big Brother house. We\'d be cancelled by Friday. // Thank you. I didn\'t think you\'d understand.'],
+    ['B','It does help to say it out loud. // It helps. Just having someone listen.'],
+    ['A','I\'m glad I asked. // Anytime. I mean it.'],
+    ['B','Thanks for not making it weird. // You\'re a good listener. That\'s rare in here.']
+  ]);
+  S('insecurities','personal','deep',['Bedroom','Backyard — Patio','Bathroom','Backyard — Hammock'],{lvl:2,fx:{depth:2,warm:1.4},when:any},[
+    ['A','Can I admit something dumb? // I need to say something and I don\'t want you to laugh.'],
+    ['B','Of course. I won\'t laugh. // Go. I\'m listening.'],
+    ['A','I feel like everybody in here is better at this than me. Smarter, more social, more everything. // I keep thinking I\'m the weakest person in this house and they\'re all just being nice about it.'],
+    ['B','That\'s not true. You\'ve gotten this far because people like you. // Okay, first of all, no. Second of all, everybody feels like that.'],
+    ['A','You don\'t. You always seem so confident. // Do they? Because it doesn\'t feel that way from where I\'m sitting.'],
+    ['B','I\'m terrified half the time. I just talk louder when I\'m scared. // I\'m faking most of it. My biggest fear is {B.fear}, and I think about it every night.'],
+    ['A','Really? I would never have guessed. // That\'s the opposite of what I thought.'],
+    ['B','Everybody\'s got a thing. Mine is {B.fear}. // Yeah. I\'ve never said it out loud. It\'s {B.fear}.'],
+    ['A','Mine\'s {A.fear}. That\'s the real reason I\'m so jumpy about this game. // Mine is {A.fear}. I\'ve been carrying it around since I was a kid.'],
+    ['B','Thank you for telling me. I feel like I know you a lot better now. // We\'re going to be okay. Both of us. We\'re doing fine.'],
+    ['A','Don\'t tell anybody. // I mean it, though. Don\'t repeat that.'],
+    ['B','Never. You have my word. // It stays with me.']
+  ]);
+  S('proud-and-regret','personal','deep',['Backyard — Lounge chairs','Bedroom','Backyard — Hammock'],{lvl:2,fx:{depth:2,warm:1.3},when:evening},[
+    ['A','What are you most proud of? Not the game. Your actual life. // Okay, serious question. What\'s the thing you\'re proudest of?'],
+    ['B','Probably {B.proud}. It wasn\'t easy. // That\'s easy: {B.proud}.'],
+    ['A','That\'s huge. You should be proud. // I love that. That says a lot about who you are.'],
+    ['B','Thank you. What about you? // Do you have one? Or is it still a work in progress?'],
+    ['A','Mine\'s {A.proud}. It\'s the thing I think about when I get down in here. // Mine\'s {A.proud}. It\'s what keeps me going.'],
+    ['B','And what do you regret? // Okay, flip side. Biggest regret.'],
+    ['A','Honestly? It\'s {A.regret}. I think about it more than I\'d like. // Mine\'s {A.regret}. I wish I could go back.'],
+    ['B','That\'s fair. Mine is {B.regret}. // I get that. For me, it\'s {B.regret}.'],
+    ['A','Weird how the two things sit next to each other. // Funny how that works. The proud thing and the regret thing live in the same place.'],
+    ['B','I think that\'s just being a person. // It\'s a pretty good sign, actually. It means you care.'],
+    ['A','I\'m really glad we\'re friends in here. // This is a good conversation. Thank you.']
+  ]);
+  S('hard-things','personal','deep',['Bedroom','Backyard — Hammock','Storage Room','Bathroom'],{lvl:3,fx:{depth:3,warm:2},makes:{type:'secret',label:'{A.fear}'},when:late},[
+    ['A','Do you have a minute? I don\'t want to be alone with my head tonight. // I need somebody to talk to and I picked you. Is that okay?'],
+    ['B','Of course. Sit. What\'s going on? // Always. What\'s wrong?'],
+    ['A','I don\'t even know where to start. This game is eating me alive. // Everything feels loud. In the house, in my head. I just wanted a quiet minute with someone I trust.'],
+    ['B','Take your time. I\'m not going anywhere. // You don\'t have to explain it. Just say whatever comes out.'],
+    ['A','It\'s the thing I\'m always afraid of: {A.fear}. I thought I\'d left it at home, and it followed me in here. // It\'s the same thing I always come back to: {A.fear}. And in a place like this, there\'s nowhere to hide from it.'],
+    ['B','I know. And it\'s not a weakness. It means you care what you\'re doing here. // That makes sense. Everybody here is carrying something. You\'re just brave enough to say it.'],
+    ['A','I don\'t feel brave. I feel like I\'m about to cry on a bathroom floor. // I just want to go home and hug my family, and then I want to win this thing. Both. At the same time.'],
+    ['B','You can cry. I\'ll sit here. I\'ve cried in worse places. // That\'s allowed. You\'re allowed to want both.'],
+    ['A','Thank you. You\'re the only person in here who hasn\'t asked what I can do for them. // You have no idea what this means to me. Honestly.'],
+    ['B','I\'m not here for the game right now. I\'m here for you. // We\'re friends. That\'s the whole thing. That\'s all it needs to be.'],
+    ['A','Okay. I\'m okay. I\'m better. // Okay. Deep breath. I\'m going to wash my face and pretend I\'m a normal person.'],
+    ['B','You are a normal person. A very good one. // And I\'ll be out there if you need me. Anytime.'],
+    ['A','I\'ll remember this. // I won\'t forget this. Ever.']
+  ]);
+
+  /* ===== personal and silly: groups ===== */
+  S('embarrassing-circle','fun','crowd',['Backyard — Lounge chairs','Living Room','Backyard — Pool'],{size:[5,9],cluster:true,fx:{who:'all',warm:.6},when:c=>c.minute>=T(14)},[
+    ['A','Okay, we\'re doing this. Everybody tells their most embarrassing story. No skipping. // New game. Most embarrassing thing that ever happened to you. Go around the circle.'],
+    ['B','I am not going first. Absolutely not. // Whoever suggested this is the worst person in the house.'],
+    ['A','Fine, I\'ll go. I once {A.embar}. // Okay, I\'ll start, because I\'m a leader. I once {A.embar}.'],
+    ['*','Stop. // No. // That did not happen.'],
+    ['B','Okay, that\'s bad, but mine is worse. I once {B.embar}. // That\'s nothing. I once {B.embar}.'],
+    ['C','Oh my god. I can\'t breathe. // That\'s a crime. You should be arrested for that.'],
+    ['*','I need to lie down. // Somebody get him water. // I\'m crying.'],
+    ['C','Okay, my turn, and I\'m not holding back. I once {C.embar}. // You think those are bad? I once {C.embar}.'],
+    ['A','I take it back. You win. You all win. // That\'s the winner. Nobody can top that.'],
+    ['*','Not me, I have a worse one. // I am not telling mine. // I\'m going to need a minute.'],
+    ['D','I once {D.embar}. And I will deny it if it ever airs. // Okay, mine. I once {D.embar}.'],
+    ['B','Please. Please let that be on the feeds. // We\'re all bringing this up at the finale.'],
+    ['*','I\'m taking that to the grave. // Best night ever. // We are never going to look at each other the same way again.'],
+    ['A','This is the most bonded I\'ve felt to this house. Embarrassment unites us. // Seriously, though, this is the nicest thing we\'ve done all week.']
+  ]);
+  S('truth-confessions','fun','crowd',['Backyard — Lounge chairs','Living Room','Bedroom'],{size:[5,8],fx:{who:'all',warm:.5},when:late},[
+    ['A','Okay, it\'s late and nobody\'s listening. Everyone says one true thing they\'ve never told anyone in here. // Late-night confessions. One each. Nothing game-related.'],
+    ['B','That\'s a dangerous idea. // I love and fear this.'],
+    ['A','I\'ll go. {A.talent}. I\'ve been hiding that for two weeks. // Okay, mine: my comfort food is {A.comfort}, and I\'ve been sneaking it at night.'],
+    ['*','Ha! No way. // That\'s not even a confession. // Oh, I knew it.'],
+    ['B','I\'ve got a real one. I\'m scared of {B.fear}, and I think about it every night. // Okay. {B.talent}. And {B.peeve} make me crazy, and I\'ve been smiling through it.'],
+    ['C','Thank you for telling us. That\'s brave. // Okay, that\'s heavier than I expected for a Tuesday.'],
+    ['*','I respect that. // Come here, you. // Honestly, I\'m glad you said that.'],
+    ['C','Mine\'s not as deep, but I\'ve been homesick every single day, and I\'ve been hiding it with jokes. // I miss my family so much it hurts. I just don\'t say it.'],
+    ['D','Same. I\'m the funny one so no one asks. // We\'re all hiding something in here.'],
+    ['*','Okay, I\'m crying. // Group hug? Nobody say no. // This is why I love this house.'],
+    ['A','Whatever happens in this game, this part is real. // Remember tonight. Whatever happens.'],
+    ['B','Okay, enough. Now somebody say something dumb so I can stop crying. // Now somebody tell a joke before we all fall apart.']
+  ]);
+  S('future-circle','personal','crowd',['Backyard — Lounge chairs','Backyard — Hot Tub','Living Room'],{size:[4,7],cluster:true,fx:{who:'all',warm:.5},when:c=>c.minute>=T(19)},[
+    ['A','Where do you all see yourselves in five years? Not as a Big Brother winner. Your life. // Okay, big question. Five years from now. Where are you?'],
+    ['B','Honestly, I want to {B.dream}. That\'s the dream. // I\'d like to {B.dream}. And I\'d like to be proud of how I got there.'],
+    ['C','I want to {C.dream}. Everyone laughs, but I\'m serious. // I\'m not sure. But I want to {C.dream}, and this game is helping me figure that out.'],
+    ['*','That\'s beautiful. // I love that for you. // I never thought about it like that.'],
+    ['A','What about family? Do you see kids, marriage, the whole thing? // And what about the people you\'ll meet here? Think we\'ll stay in each other\'s lives?'],
+    ['B','Someday. I want a big noisy house, like the one I grew up in. // I think so. Some of you are going to be in my wedding. I\'m telling you now.'],
+    ['C','I want the opposite. Quiet, calm, one dog. // I\'d settle for a quiet Sunday and my family nearby.'],
+    ['*','Ha! You\'re getting a dog, I can feel it. // Count me in for the wedding. // I\'ll bring the dog.'],
+    ['D','I think about it more than I\'d like. What if I get out and don\'t know who I am anymore? // I\'m just scared I\'ll go back to normal and miss this place.'],
+    ['A','That won\'t happen. You\'re going to be fine. // We\'ll keep in touch. We\'ll all be fine.'],
+    ['*','That\'s a promise. // I\'m holding all of you to it.'],
+    ['B','Okay. Let\'s get through the week first. // And let\'s get through tonight\'s snack run.']
+  ]);
+  S('superlatives','fun','crowd',['Backyard — Patio','Living Room','Kitchen','Backyard — Pool'],{size:[6,11],fx:{who:'all',warm:.4},when:c=>c.minute>=T(13)},[
+    ['A','Okay, superlatives. Who\'s the funniest, who\'s the messiest, who\'s the most likely to cry first. Go. // New game: house awards. Most likely to start a fight, most likely to cry, most likely to win. Go.'],
+    ['B','Funniest is obviously {A}. Don\'t argue. // Messiest is {C}. I will not be taking questions.'],
+    ['C','I take offense to that. It\'s organized chaos. // That is slander. I\'m a neat person with a lot of stuff.'],
+    ['*','The dishes say otherwise. // It\'s true. I saw the sink. // Truth hurts.'],
+    ['A','Most likely to cry first? // Most likely to storm out in the middle of a conversation?'],
+    ['*','{D}. Definitely. // Me. I know it\'s me. // {B}. And honestly, we love that.'],
+    ['D','Okay, that\'s fair. I\'m very in touch with my feelings. // Guilty. I\'m not even going to argue.'],
+    ['B','Best liar in the house? // Most likely to be the best player?'],
+    ['*','Nobody say it out loud. // Don\'t put that in people\'s heads. // I plead the fifth.'],
+    ['A','Okay, that got quiet fast. // Ha, there it is. Nobody wants to say it.'],
+    ['C','Because we all know the answer and we\'re all scared of it. // Let\'s keep it fun. I like being friends right now.'],
+    ['*','Agreed. Next category. // Okay, best snacks. Go.']
+  ]);
+  S('movie-night','fun','crowd',['Living Room'],{size:[8,13],fx:{who:'all',warm:.5},when:c=>c.minute>=T(20)&&c.count>=8},[
+    ['A','Okay, movie night. We get to pick. Nobody say horror. // Is everybody in? Because if we\'re voting, I want my vote counted.'],
+    ['B','I vote comedy. I need to laugh. // Horror. I\'m kidding, please don\'t make me watch horror.'],
+    ['*','Comedy. // Comedy, please. // I\'ll watch anything as long as there\'s popcorn.'],
+    ['C','Who\'s making the popcorn? // Somebody has to make the popcorn.'],
+    ['D','I\'ll do it. Somebody grab blankets. // I\'ll make it, and nobody is allowed to complain about how much butter I use.'],
+    ['*','Whoever\'s sitting on my spot, I\'m coming for you. // Scoot over. // Can I get the blanket back, please?'],
+    ['A','Okay, everybody settled? No talking during the funny parts. // Shh. It\'s starting.'],
+    ['*','Wait, can we rewind? // I missed the first part. // Who\'s talking? Be quiet!'],
+    ['B','See? This is why I like these nights. Everybody\'s together and nobody\'s plotting. // For two hours, I forget I\'m in a game.'],
+    ['C','Don\'t say that too loud. Somebody will start plotting. // Careful. That\'s when it gets dangerous.'],
+    ['*','Ha! Shh. // Okay, okay. Back to the movie.']
+  ]);
+  S('game-night','fun','crowd',['Living Room','Backyard — Patio'],{size:[6,10],fx:{who:'all',warm:.5},when:c=>c.minute>=T(14)},[
+    ['A','Okay, teams. We\'re playing charades and it\'s going to be intense. // Game night! Teams, quickly, before somebody wanders off.'],
+    ['B','I\'m not on a team with {C}. We lost last time and I haven\'t forgiven it. // I call {A}. We\'re unstoppable.'],
+    ['C','That was one time! And the clue was impossible. // I\'m a great teammate. I just don\'t know how to act out a sandwich.'],
+    ['*','Nobody can act out a sandwich. // Ha! I forgot that. // Okay, pick teams.'],
+    ['A','First one: movie, three words. // Okay, ready? Go.'],
+    ['B','Is it a person? A place? A thing? // Oh my god, is it a shark?'],
+    ['*','Yes! Keep going! // Wrong! Think smaller. // I have no idea what he\'s doing.'],
+    ['C','Time\'s up! It was "Finding Nemo." You\'re all terrible. // It was a movie about a fish! A fish!'],
+    ['D','You were basically doing a dance! // That was the worst thing I\'ve ever seen. Do it again.'],
+    ['*','I\'m crying. // This is the best thing that\'s happened all week. // Next round. Now.'],
+    ['A','Okay, losers do the dishes. // Winners get to choose the music.']
+  ]);
+  S('birthday','fun','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[6,12],anchor:'bday',needBday:true,fx:{who:'all',warm:.8},when:c=>c.minute>=T(16)&&['Saturday','Sunday','Monday','Tuesday','Wednesday'].includes(c.day)},[
+    ['B','Okay, everyone, get in here. Somebody go get {A} and keep them distracted. // Shh. Everybody, quiet. {A} is on the way.'],
+    ['C','I made a cake. It\'s mostly frosting and hope. // Is the cake supposed to look like that?'],
+    ['*','It looks great! // It looks like it lost a fight. // Where are the candles?'],
+    ['A','What is going on? Oh my god. Wait, is that for me? // Wait, you guys didn\'t. Oh my god.'],
+    ['*','Happy birthday! // Surprise! // Happy birthday, {A}!'],
+    ['A','I can\'t believe you remembered. I forgot, honestly. // I\'m going to cry. I\'m actually going to cry.'],
+    ['B','Make a wish! But if you say it out loud, it won\'t come true. // Blow out the candles before the frosting melts.'],
+    ['A','I wish for nobody to put me on the block this week. // Okay, I\'m wishing. Nobody listen.'],
+    ['*','Ha! Smart. // That\'s a good wish. // Cheers!'],
+    ['C','Okay, group hug. And if we win a competition, we\'re all going out for pizza. // We\'ve got a card. Everybody signed it.'],
+    ['A','This is the best birthday I\'ve ever had in a place with no phone. // This means so much. Seriously. Thank you all.'],
+    ['*','Cheers to {A}! // Speech! Speech! // Eat the cake before it collapses.']
+  ]);
+  S('big-dinner','social','crowd',['Kitchen','Backyard — Patio','Living Room'],{size:[7,13],fx:{who:'all',warm:.5},when:c=>c.minute>=T(17)&&c.minute<T(21,30)},[
+    ['A','Okay, who\'s cooking tonight? We have rice, chicken, and whatever\'s in that bag. // Dinner. Who has an idea? Because if it\'s sandwiches again, I\'m leaving.'],
+    ['B','I\'ll do the chicken. If somebody else does the rice, I might actually get through this. // I\'ll cook. But I need two helpers and nobody who hovers.'],
+    ['C','I\'ll do rice. Don\'t let me burn it. // I\'m on vegetables. Where is the good knife?'],
+    ['*','Somebody hid the good knife. // I\'ll set the table. // Who\'s on dishes? Because I did them yesterday.'],
+    ['D','We\'ll do rock-paper-scissors for dishes. Loser washes. // Dishes are the real competition in this house.'],
+    ['*','Rock, paper, scissors! // Best of three! // I hate all of you.'],
+    ['B','Okay, taste this. Is it too salty? // Honest feedback. Don\'t just say it\'s good.'],
+    ['C','Needs something. More garlic? // It\'s perfect. Seriously. Don\'t touch it.'],
+    ['*','Smells amazing. // Is it ready yet? // I\'m starving. I could eat the table.'],
+    ['A','Okay, everybody sit. And let\'s not talk about the game for ten minutes. // Please can we just have one dinner where nobody mentions a nomination?'],
+    ['*','Deal. // Ten minutes. Starting now. // I\'ll try. No promises.'],
+    ['D','Fine. Where\'s everybody\'s favorite place to eat back home? // Okay, best meal of your life. Go.']
+  ]);
+  S('pool-party','fun','crowd',['Backyard — Pool'],{size:[7,12],fx:{who:'all',warm:.5},when:c=>c.minute>=T(12)&&c.minute<T(19)},[
+    ['A','Cannonball contest! Everybody gets one jump and I decide the winner. // Okay, loser of the dive contest does a dare. Who\'s in?'],
+    ['B','You decide? Absolutely not. We need a neutral judge. // Why are you the judge? I have been training for this.'],
+    ['C','I\'ll judge. I\'m impartial. I\'m not even getting in. // I vote that I\'m the judge, and nobody argues.'],
+    ['*','Nobody believes you. // Ha! Rigged. // Okay, who\'s going first?'],
+    ['D','I\'ll go. Watch this. // Okay, watch closely. This is going to be incredible.'],
+    ['*','That was a belly flop. // Ten out of ten. // I felt that from here.'],
+    ['B','I\'m next. Prepare to be amazed. // Okay, this is my move. I call it The Dolphin.'],
+    ['*','It looked nothing like a dolphin! // That was better than I expected. // Next!'],
+    ['A','Okay, results. The winner is... everyone who didn\'t land on their back. // Okay, I\'ve made my decision. Dare time for the loser.'],
+    ['C','Dare: loser has to sing the national anthem, loudly, in the kitchen. // Dare: loser makes dinner for everybody tomorrow.'],
+    ['*','Do it! Do it! // I\'m filming this in my head. // This is going to be amazing.']
+  ]);
+  S('group-dance','fun','crowd',['Living Room','Backyard — Patio'],{size:[6,12],fx:{who:'all',warm:.5},when:c=>c.minute>=T(21)},[
+    ['A','Okay, nobody\'s doing anything. We\'re having a dance party. Right now. // Music! Somebody put on something I can move to.'],
+    ['B','I don\'t dance. // I can\'t believe I\'m about to embarrass myself in front of seventeen people.'],
+    ['*','Everybody dances in here. // Come on! // Oh, you\'re dancing.'],
+    ['C','Somebody do the thing from the competition. // Okay, I\'ve got a routine. Watch.'],
+    ['*','Oh no. // Somebody get a camera. // This is incredible.'],
+    ['D','I\'m doing the worm. // I\'m not good at this, but I\'m committed.'],
+    ['*','That\'s not the worm. // Ten out of ten. // Somebody check on him.'],
+    ['A','This is the best thing that\'s happened all day. I forgot about nominations for a second. // For ten minutes I didn\'t think about the game. It was perfect.'],
+    ['B','Don\'t jinx it. // Don\'t say that out loud. You\'ll summon it.'],
+    ['*','Next song! // Play something slow. I need a break. // I\'m so tired but I don\'t want to stop.']
+  ]);
+  S('storm-night','social','crowd',['Living Room','Backyard — Patio'],{size:[8,13],fx:{who:'all',warm:.6},when:c=>c.minute>=T(19)&&c.count>=9&&c.week>=2},[
+    ['A','Is everybody seeing this? The whole sky is lit up. // Did anybody hear that? That was thunder.'],
+    ['B','They\'re going to make us go inside. // I love it. I want to stay out here.'],
+    ['*','Is it safe out here? // Production will tell us. // I\'m not going anywhere until somebody makes me.'],
+    ['C','Everybody get inside before the rain starts. Grab the cushions! // Come on, move! Bring the blankets!'],
+    ['*','The cushions are soaked! // Grab the food! // Somebody get the speaker!'],
+    ['D','This is the first thing that\'s felt like a team all week. // We\'re actually working together. Look at us.'],
+    ['*','Don\'t get used to it. // Ha! We should do this every day. // I\'m soaked.'],
+    ['A','Okay, everybody\'s in. Everyone okay? // Okay, headcount. Is everybody here?'],
+    ['*','Here! // Present! // I\'m here and I\'m freezing.'],
+    ['B','Weirdly, I feel closer to everybody right now. // Funny how a little chaos makes us nicer.']
+  ]);
+  S('workout-group','fun','crowd',['Gym','Backyard — Patio'],{size:[4,8],cluster:true,fx:{who:'all',warm:.4},when:c=>c.minute<T(15)},[
+    ['A','Okay, who\'s doing the workout with me? And no, stretching doesn\'t count. // Workout time. Who wants to suffer with me?'],
+    ['B','I\'ll do a little. Not a lot. // Fine. But if I throw up, I\'m blaming you.'],
+    ['*','I\'m in. // I\'m going to regret this. // Somebody turn the music up.'],
+    ['C','Okay, one-minute plank. Everybody. // Let\'s do pushups. Ten each. Don\'t cheat.'],
+    ['*','I\'m dying. // That\'s not ten. That\'s three. // I\'m not cheating, my arms are just short.'],
+    ['B','I can\'t feel my arms. // Is this working? It feels like it isn\'t working.'],
+    ['A','It\'s working. Trust me. Nobody\'s gonna say they didn\'t feel it tomorrow. // Another round. Come on, we\'re almost done.'],
+    ['*','You\'re a monster. // I\'ll do one more. One. // Ha! Come on, everybody.'],
+    ['C','This is actually fun. I didn\'t expect to like this. // I\'m going to be sore for a week.'],
+    ['A','Same time tomorrow? // See? Teamwork.']
+  ]);
+
+  /* ===== deep game talk: reasoning, doubts, pushback, consequences ===== */
+  const hasHoh=c=>!!c.hoh;
+  S('target-debate','strategy','crowd',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{size:[3,4],cluster:true,x:'threat',y:true,fx:{who:'AB',warm:.4},makes:{type:'plan',label:'putting {X} up',x:'X'},when:c=>c.count>=7},[
+    ['A','Okay, I want to say something and I want your honest pushback. I think {X} is the biggest threat in this house. // Can we talk about {X}? I keep going back and forth and I need other brains on it.'],
+    ['B','Why {X}? What\'s your reasoning? // Walk me through it. Is it comps, or is it people?'],
+    ['A','Both. {X} wins when it matters and everybody likes {X}. At the end, that\'s a jury vote you can\'t beat. // Because every time something important comes up, {X} is in the middle of it. Somebody has to say it out loud.'],
+    ['C','I don\'t disagree, but who\'s going to back the move? You can\'t take a shot at {X} unless the votes are there. // I think that\'s true. But what if it goes wrong? Then {X} is gunning for us all.'],
+    ['A','That\'s the part I can\'t answer yet. If we move, we need at least three people who would never tell {X}. // That\'s why I wanted to talk now, not the night before the ceremony.'],
+    ['B','Honestly, I trust you. I don\'t trust half the people who\'d be in that vote. // I\'m in if it\'s the right moment. But if it\'s early, {X} walks away and we look desperate.'],
+    ['C','What about {Y}? If {Y} is the real danger, we\'re wasting the week. // Everybody says {X}, but I\'d put {Y} ahead of {X} if I were being strategic.'],
+    ['A','{Y} is dangerous too. But {Y} plays quiet. {X} plays loud. Loud is easier to target and harder to beat. // {Y} is a backup. If {X} gets out of reach, that\'s the plan B.'],
+    ['B','Okay, so we\'re looking at {X} first, {Y} second. What does that do to our own games? // And what do we tell people? Because if I lie to everybody, I\'m going to mess up.'],
+    ['A','It means we\'re not the obvious target after that. Whoever\'s left is the new villain. // We say nothing yet. Keep it between us until one of us has the power.'],
+    ['C','And if someone pulls us in a different direction? What if one of us flips? // I\'m worried this is going to leak. I have a feeling one of us has a big mouth.'],
+    ['B','Then we find out who it was and we don\'t trust them again. That\'s the deal. // It won\'t leak. If it does, we\'ll know exactly who it was.'],
+    ['A','Good. Nobody tells anyone. Not your best friend. // Then we stay quiet and watch. If the chance comes up, we\'re ready.'],
+    ['C','Fine. I\'m in. But I want it said that I think this is risky. // Fine. But if it blows up in my face, I\'m blaming you.'],
+    ['B','Noted. We\'re agreed. Let\'s go before somebody sees us. // Okay. Scatter. Act normal.']
+  ]);
+  S('loyalty-or-move','strategy','alliance',['Bedroom','Bathroom','Storage Room','Backyard — Patio'],{size:[3,5],x:'disliked',fx:{who:'AB',warm:.2},makes:{type:'suspicion',label:'whether {X} is really with us',x:'X'},when:c=>c.count>=6},[
+    ['A','Can I say something that\'s going to make everybody uncomfortable? // Be honest with me, all of you. Do we trust {X}?'],
+    ['B','Depends what you mean. Do I like {X}? Yes. Do I trust {X}? I\'d say it\'s fifty-fifty. // Where is this coming from?'],
+    ['A','I keep seeing {X} whispering with people outside of this group. And when I ask, I get a really smooth answer. // I don\'t know. I\'ve got a feeling. And I\'ve been right before.'],
+    ['C','That doesn\'t mean {X} is lying. Everybody talks to everybody. // You\'re describing normal behavior. We\'re all doing it.'],
+    ['A','Sure. But I\'m asking if we\'re willing to bet our games on it. // I know. And I hate that I\'m asking. But if we get this wrong, it\'s us on the block.'],
+    ['B','What\'s the move, then? Do we cut {X} loose? Or keep {X} close and feed bad information? // I\'m not ready to turn on someone yet. I\'d rather test it first.'],
+    ['C','Testing it is smart. Tell {X} something small and see if it travels. // And if it does? Then we know. If it doesn\'t, we owe {X} an apology we never say out loud.'],
+    ['A','Okay. Small lie, see where it goes. Everybody keeps their mouth shut. // That works. But if {X} hears about this meeting, it\'s over.'],
+    ['B','I don\'t like lying to people I\'m loyal to. But I like getting blindsided even less. // Fine. But I want it on record that I hope I\'m wrong about {X}.'],
+    ['C','Same. If {X} is clean, this just makes the group stronger. // If {X} is not, we\'ll find out. Quickly.'],
+    ['A','Thank you. That\'s all I needed. We stay loyal to each other first. // Good. Nobody says a word.']
+  ]);
+  S('final-two-talk','strategy','close',['Backyard — Hammock','Bedroom','Storage Room','Bathroom'],{fx:{warm:.8},when:c=>c.count<=12&&c.count>=4},[
+    ['A','Can we have the final two conversation? The real one, not the one we have in front of everybody. // I want to ask you something and I need you to be honest. If it comes down to it, do you take me?'],
+    ['B','That\'s a loaded question. // Of course I do. Why would you even ask?'],
+    ['A','Because I\'ve watched people say that and then change their minds the second it\'s real. // Because I need to know. People lie in this house about this exact thing.'],
+    ['B','Okay. Honest answer: yes, I want to sit next to you. But I\'m not going to pretend I don\'t think about how the jury would see it. // Yes. But only if you\'d take me. I\'m not dragging someone to the end who\'d cut me.'],
+    ['A','That\'s fair. I\'d take you. But I\'m scared that you\'re a better player than me. // I would. And that scares me, because you\'re better with the jury than I am.'],
+    ['B','Then we have to make each other look good. We help each other win things and we don\'t throw each other under. // That\'s what makes it work. Neither of us can be a goat.'],
+    ['A','What if someone puts us against each other? Like a final-three vote? // What happens if one of us has to put the other one up?'],
+    ['B','Then we talk first. Always. No surprises. // Then it\'s not personal. We tell each other it\'s coming and we mean it.'],
+    ['A','I like that. It\'s weird how much I want this to be real. // Okay. Deal. I\'m going to hold you to it.'],
+    ['B','Same. And if I ever slip up, call me out. // You can. And I\'ll call you out too.'],
+    ['A','Alright. That stays between us. // Okay. Let\'s go back out there and be normal.']
+  ]);
+  S('who-is-loyal','strategy','crowd',['Bedroom','Backyard — Patio','Kitchen','Bathroom'],{size:[3,5],cluster:true,x:'threat',y:true,fx:{who:'AB',warm:.3},when:c=>c.count>=6},[
+    ['A','Okay, I\'m going to ask who we think is actually loyal in this house. Not who says they are. // Let\'s rank them. Who\'s genuinely loyal and who\'s just pretending?'],
+    ['B','That\'s easy. Nobody. // That list is going to be really short.'],
+    ['C','I\'d put {X} in the genuine column. {X} has been straight with me from day one. // I\'m not so sure about {X}. {X} agrees with everyone. That\'s not loyalty. That\'s survival.'],
+    ['A','Survival is a strategy. I don\'t blame {X}. But it means {X} can flip the second the wind changes. // That\'s the point. People who agree with everybody are the ones you can\'t count on.'],
+    ['B','And {Y}? // What about {Y}? Do we believe {Y}?'],
+    ['C','{Y} scares me because {Y} never says anything that can be repeated. Pure poker face. // I believe {Y} when it\'s convenient for {Y}. That\'s the problem.'],
+    ['A','So who do we trust? Honestly. // So the safest answer is nobody. But we have to trust somebody.'],
+    ['B','The people in this room. Right now. // I trust you two. That\'s it. That\'s the list.'],
+    ['C','That\'s a short list. But it\'s a good one. // Okay. We watch the others. Quietly.'],
+    ['A','Agreed. And if anyone gets caught lying, we all know about it. // Let\'s make a rule: any lie gets reported to this group first.']
+  ]);
+  S('jury-talk-long','strategy','crowd',['Bedroom','Backyard — Patio','Kitchen','Storage Room'],{size:[3,5],cluster:true,fx:{who:'AB',warm:.2},when:c=>c.count<=12&&c.count>=5},[
+    ['A','We need to think about the jury. Every person we send out is a vote at the end. // Honestly, the jury is the whole game now. Think about who\'s sitting over there.'],
+    ['B','I haven\'t thought about it that much. Who\'s going to be bitter? // True, but nobody can predict the jury. It\'s a house of emotions.'],
+    ['A','The people who got blindsided. They\'re going to remember every lie. // The people we\'ve been rude to. That\'s who we have to be careful about.'],
+    ['C','I\'d rather be honest and lose a vote than lie and be hated. // Be real: if you\'re the one who took the shot, you have to own it. That\'s what wins votes.'],
+    ['B','That\'s easy to say when you\'re not the one making the move. // And what if the move is the only way to survive? That\'s still a respectable vote.'],
+    ['A','It is. But the jury wants to hear why. If you can\'t explain it, you\'re dead. // That\'s the point. You need a story. Not an excuse. A story.'],
+    ['C','Then we all need to be able to say, "I did that because of this." And mean it. // So everybody needs to leave people on good terms. Even if it\'s awkward.'],
+    ['B','Okay, I can do that. I just don\'t love the idea of being nice to people I\'m about to evict. // I\'m learning that. It\'s harder than it looks.'],
+    ['A','It\'s the real game, honestly. Not the comps. How you treat people on their way out. // I mean, nobody forgets how you treated them in their last week.'],
+    ['C','Remember this conversation next Thursday. // Let\'s keep that in mind. All of us.']
+  ]);
+  S('comp-recap-hoh','strategy','crowd',['Kitchen','Backyard — Patio','Living Room'],{size:[4,7],hohNotInScene:true,when:c=>hasHoh(c)&&!!c.W.hohComp&&c.day!=='Thursday-pre-eviction',fx:{who:'all',warm:.2}},[
+    ['A','I still can\'t believe how close that was. I was right there at the end of that {hohcomp} comp. // Okay, can we talk about the {hohcomp} comp? Because I\'m still mad about how it ended.'],
+    ['B','You were not close. You dropped on the second round. // I thought you had it. Then you went down on the last stretch.'],
+    ['A','I did not drop. My hand slipped! That\'s different. // It was my wrist. I had it. I swear, one more second.'],
+    ['C','Honestly, {hoh} deserved it. {hoh} paced it perfectly. Everybody else burned out. // I\'m not surprised. {hoh} is a comp beast and nobody wants to say it.'],
+    ['*','That\'s fair. // I thought {hoh} would crack. // I was the first one out. I\'m not proud.'],
+    ['B','The scary part is that {hoh} has been in every important competition. That\'s a threat. // I keep wondering how many of those {hoh} can win before somebody does something about it.'],
+    ['A','Right now, we have to figure out who\'s going to be safe. And who isn\'t. // Which is why we need to be nice to {hoh} this week.'],
+    ['C','Or at least not rude. // Smile, say good game, and stay out of the line of fire.'],
+    ['*','Easy. Great. // I\'ll bring cookies. // I already told {hoh} congratulations.'],
+    ['B','Do you think {hoh} is going to go after anyone from this group? // Okay, but seriously: who\'s in trouble?'],
+    ['A','I don\'t know. That\'s what keeps me up at night. // Hopefully nobody. But hope isn\'t a plan.']
+  ]);
+  S('comp-recap-pov','strategy','crowd',['Kitchen','Backyard — Patio','Living Room'],{size:[4,7],povNotInScene:true,when:c=>c.povDone&&!!c.W.povComp&&!c.vetoDone,fx:{who:'all',warm:.2}},[
+    ['A','I can\'t stop replaying the {povcomp} comp. I was so close. // Okay, can we talk about the {povcomp} comp? Because that was nuts.'],
+    ['B','You were nowhere close. {pov} was ahead the whole time. // I\'ll never forget how {pov} looked at the end. Pure relief.'],
+    ['A','I had a bad start. If I\'d started better, I would\'ve beaten {pov}. // I was cramping. I\'m not making excuses.'],
+    ['C','You say that every time. Honestly, {pov} earned it. // That\'s the thing about {pov}. When it matters, {pov} shows up.'],
+    ['*','Respect. // That was a clean win. // Honestly, I was rooting for {pov}.'],
+    ['B','Now we have to see what {pov} does with it. That\'s the whole week. // It changes everything. If {pov} uses it, who goes up? If not, who\'s safe?'],
+    ['A','Everybody\'s lobbying already. I\'ve seen at least three people go up to {pov}. // I\'m not even going to talk to {pov} yet. I\'m going to let it simmer.'],
+    ['C','Smart. Too much pressure and {pov} will dig in. // That\'s a good plan. Sometimes the best move is to say nothing.'],
+    ['*','Yeah, give it time. // I\'m just glad it\'s not me on the block. // I\'m staying out of it.'],
+    ['B','Ha! You say that now. // Famous last words.']
+  ]);
+  S('info-trade','strategy','neutral',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{x:'disliked',fx:{warm:.5},makes:{type:'rumor',a:'A',b:'B',label:'what {X} told us about each other',x:'X'},when:c=>c.week>=2},[
+    ['A','I think we should compare notes. I\'ve been hearing stuff and I want to know if it matches. // Can we just be honest with each other for five minutes? I\'ll go first.'],
+    ['B','Okay. I\'m listening. // Go. I\'ve been waiting for someone to say this.'],
+    ['A','{X} told me you were thinking of putting me up. // I heard from {X} that you don\'t trust me.'],
+    ['B','What? That\'s not true. {X} told me the same thing about you! // That\'s not even close. {X} told me you were talking behind my back.'],
+    ['A','Wait. That\'s exactly what {X} told me. // Hold on. Did {X} say it in the same words? Like exactly?'],
+    ['B','Almost word for word. // Honestly, yes. It was too clean.'],
+    ['A','So {X} is playing us against each other. // So {X} has been telling us both different stories.'],
+    ['B','Why would {X} do that? What does {X} get? // That doesn\'t make sense. Unless {X} is trying to split us.'],
+    ['A','If we\'re divided, nobody\'s watching what {X} is doing. // Because a divided house can\'t catch the real threat.'],
+    ['B','Okay, so we don\'t say anything to {X}. We watch. We find out who else got the same story. // We keep this between us. Nobody knows we compared notes.'],
+    ['A','I like that. I\'m glad we talked. // That\'s the smartest thing we\'ve done all week.'],
+    ['B','Me too. Honestly, I feel better about you now. // Same. And I\'m going to be a lot more careful with {X}.']
+  ]);
+  S('manipulation-pitch','strategy','any',['Bedroom','Backyard — Patio','Kitchen','Backyard — Hammock'],{fx:{warm:.3},makes:{type:'suspicion',a:'B',b:'A',label:'the way {A} was talking to me'},when:c=>c.week>=2&&c.count>=6},[
+    ['A','Can I tell you something? I\'ve been thinking about you a lot this week. // I\'m going to be real with you. You\'re one of the only people I trust in here.'],
+    ['B','Okay. That\'s nice. What\'s the catch? // Aw. Thank you. What\'s up?'],
+    ['A','No catch. I just don\'t want you to get blindsided, and I\'ve been hearing things. // I just think you deserve the truth. Some people aren\'t as loyal to you as you think.'],
+    ['B','Who? Names. // Like who? I need specifics.'],
+    ['A','I don\'t want to cause drama. I\'m just saying, watch your back. // I can\'t say. But if I were you, I\'d stay close to me.'],
+    ['B','That\'s vague. // That doesn\'t help me.'],
+    ['A','I know. I\'m trying not to be messy. If you need me, I\'m here. We\'re on the same side. // I know it\'s vague. I trust you to figure it out. We\'re a good team.'],
+    ['B','I appreciate that. I\'ll keep my eyes open. // Okay. Thank you. I\'ll think about it.'],
+    ['A','Think about it, but don\'t take too long. // Good. Remember who told you first.'],
+    ['B','Noted. // I will.']
+  ]);
+  S('suspicion-vent','strategy','thread',['Bedroom','Bathroom','Backyard — Patio'],{threadType:'suspicion',third:true,fx:{warm:.4,tense:.3,who:'AB'},escalates:true,when:any},[
+    ['A','Can I vent? I keep thinking about {rc}. // I need to say something and you can\'t repeat it.'],
+    ['C','Of course. What\'s going on? // Sure. What happened?'],
+    ['A','I don\'t trust {B}. Not after {rc}. It felt off. // Something about {rc} still bothers me.'],
+    ['C','Off how? // What did {B} do, exactly?'],
+    ['A','It\'s not one thing. It\'s the pattern. Every time I think I\'m safe, {B} says something that makes me wonder. // It\'s the way {B} looks at me when I say something. Like {B} is deciding if I\'m useful.'],
+    ['C','That might just be {B}. Some people look like that. // I\'ve noticed it too, actually.'],
+    ['A','If I\'m wrong, I\'m being paranoid. If I\'m right and I ignore it, I\'m next. // I can\'t afford to be wrong in either direction.'],
+    ['C','Then keep your distance but stay friendly. Don\'t give {B} a reason to act. // Watch. Don\'t say anything. If something happens, you\'ll know.'],
+    ['A','That\'s what I needed to hear. Thanks. // Okay. I can do that. I just needed someone to say it.']
+  ]);
+  S('plan-checkin','strategy','thread',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{threadType:'plan',fx:{warm:.4},resolves:true,when:c=>c.count>=6},[
+    ['A','Hey, are we still thinking about {rc}? // I\'ve been thinking about our conversation. The {rc} thing.'],
+    ['B','I\'ve been wondering the same thing. I kept going back and forth. // I haven\'t stopped thinking about it. Where\'s your head at?'],
+    ['A','Honestly, I\'m not sure it\'s the right time anymore. Somebody saw us talking. // I\'ve changed my mind a little. The risk feels bigger than it did.'],
+    ['B','Wait, really? I thought you were all in. // Hold on. That surprises me. What changed?'],
+    ['A','I talked to {X} today, and it made me wonder if we\'re missing something. // I\'ve just been watching how everybody\'s acting, and the room feels different.'],
+    ['B','Okay, but if we back off, we\'re leaving a real threat in the game. // I get it, but I don\'t want to look back and wish we had done it.'],
+    ['A','I know. But the timing is everything. If we wait a week, we\'ll have better numbers. // We can still do it. Just not right now.'],
+    ['B','That\'s fair. I\'m okay with waiting if we both agree. // Okay. We wait. But we don\'t forget.'],
+    ['A','Never. We keep eyes on it. // Deal. And we talk before anything changes.']
+  ]);
+  S('strategic-mistake','strategy','close',['Bedroom','Bathroom','Backyard — Patio','Storage Room'],{x:'disliked',fx:{warm:.5},when:c=>c.week>=2},[
+    ['A','I messed up. Really messed up. // I need your help. I think I said something I shouldn\'t have.'],
+    ['B','What did you do? // Okay, breathe. What happened?'],
+    ['A','I told {X} about our plan. I thought I could trust {X}. // I let something slip to {X}. I wasn\'t thinking. I was just talking.'],
+    ['B','Why would you tell {X}? Of all people? // You told {X}? Okay. Okay. What exactly did you say?'],
+    ['A','I didn\'t say everything. Just enough that {X} would know. // I said it in a way that sounded harmless. But I know how {X} works.'],
+    ['B','Then we have to move before {X} does. // That\'s bad. But it\'s not game over. Let\'s fix it.'],
+    ['A','How? // Do you have a plan?'],
+    ['B','We tell {X} something different. Make it look like the plan changed. // We act like it was a joke. And we change the target.'],
+    ['A','You\'d do that for me? // That could work.'],
+    ['B','That\'s what friends are for. Just don\'t do it again. // Of course. But next time, come to me first.'],
+    ['A','I swear. I\'ll never forget this. // Thank you. Seriously.']
+  ]);
+  S('numbers-count','strategy','crowd',['Bedroom','Backyard — Patio','Bathroom','Storage Room'],{size:[4,6],cluster:true,hohNotInScene:true,noNoms:true,when:c=>c.hasNoms&&c.noms.length>=2&&c.hasEviction&&c.count>=7,fx:{who:'AB',warm:.2}},[
+    ['A','Okay, let\'s do the math. {n1} and {n2} are on the block. Who\'s going? // We need to count. Who do we think the house is voting for?'],
+    ['B','Depends who\'s lobbying hardest. {n1} has been working the room all day. // I think it\'s too close to call. {n2} has a lot of friends.'],
+    ['C','What do you mean by too close? We have a handful of votes locked. // I\'ve counted. It\'s tight.'],
+    ['A','Who is actually locked? Not who says it, who\'s actually locked. // Careful. Half of these people are saying yes to both.'],
+    ['B','Us, for sure. Three. Maybe four if {X} stays on our side. // I\'d say we\'re at three. Maybe four.'],
+    ['C','And the rest? // Who are the question marks?'],
+    ['A','The quiet ones. The ones who say "I\'m good with whatever." Those are the votes that flip. // The ones who haven\'t said a word are the ones I worry about.'],
+    ['B','Okay. Then we talk to the quiet ones. One by one. Not together. // I\'ll take the quiet ones. You two focus on the loud ones.'],
+    ['C','And if it\'s tied? // What if we come up one short?'],
+    ['A','Then it\'s up to {hoh}. And we can\'t control that. // Then we pray. And we have a very awkward week.'],
+    ['B','Okay. Divide and conquer. Be careful. // Let\'s move. Before the loud ones get to them.']
+  ]);
+  S('backup-plan','strategy','crowd',['HOH Room'],{size:[3,5],anchor:'hoh',noNoms:true,x:'disliked',fx:{who:'AB',warm:.4},when:c=>c.hoh&&c.hasNoms&&!c.vetoDone&&c.noms.length>=2&&c.count>=6},[
+    ['A','Okay, I want everybody\'s honest opinion. {n1} and {n2} are on the block. But what if the Veto gets used? // Shut the door. We need a backup plan, in case someone takes someone down.'],
+    ['B','Who are you thinking? You can\'t put someone up who\'s going to hold it against you. // Do you already have a name?'],
+    ['A','{X} is my first choice. {X} is the least likely to come after us. // Honestly, I\'m between {X} and someone else. I don\'t know yet.'],
+    ['C','What about the person who\'d be angriest? Because that person could be a problem. // Be careful. If you put the wrong person up, you start a war.'],
+    ['A','Right. That\'s why I\'m asking. Who\'s the safest replacement? // Okay, so who would not take it personally?'],
+    ['B','Honestly? I think {X} would. It\'s not a close friend. // Someone who isn\'t close to you. That\'s the whole point.'],
+    ['C','But can we count on {X}\'s vote? If the target flips, that changes everything. // That doesn\'t matter if the target is right. Just don\'t put up a friend.'],
+    ['A','Okay, so {X} is the plan, if it comes to that. // That\'s settled, then. {X} goes up only if I have to.'],
+    ['B','And if the Veto isn\'t used, none of this matters. // Don\'t tell anyone. If it leaks, the plan\'s dead.'],
+    ['C','Vault. // Of course. This stays here.']
+  ]);
+  S('campaign-group','strategy','crowd',['Living Room','Backyard — Patio','Kitchen'],{size:[4,6],anchor:'nom',hohNotInScene:true,fx:{who:'AB',warm:.2},when:c=>c.hasNoms&&c.hasEviction&&c.noms.length>=2&&c.count>=7},[
+    ['A','Hey, can I have a minute with all of you? Just so everybody hears it from me. // I know everybody\'s tired of campaigning. But I need five minutes, then I\'ll leave you alone.'],
+    ['B','Sure. Go ahead. // Okay. We\'re listening.'],
+    ['A','I\'m not going to beg. I want to tell you what I\'ve done for this house and why I should stay. // Here\'s the honest truth: I\'m not a threat. I\'m the person who helps everybody here, and I want to keep doing that.'],
+    ['C','What would you do if you stayed? Who would you go after? // You say that. But what if you win HOH next week?'],
+    ['A','I\'d tell you first. That\'s a promise. I don\'t sneak around. // I\'d go after whoever\'s been lying to me. And no, that\'s not you.'],
+    ['B','That\'s a safe answer. What about the votes? Are you counting on us? // Do you have the numbers?'],
+    ['A','I\'m not going to pretend. I need your votes. But I\'m not going to lie to get them. // I think I\'m close. But close doesn\'t count.'],
+    ['D','Honestly, I haven\'t decided. You\'re not my first choice, but you\'re not my last. // I\'ll think about it. Don\'t read anything into that.'],
+    ['*','Same. // I\'ll talk to {hoh}. // I\'ll let you know.'],
+    ['A','That\'s all I ask. Thank you for listening. // Fair enough. Just think about it.'],
+    ['C','Good luck. We\'ll see. // For what it\'s worth, I appreciate how you handled that.']
+  ]);
+  S('bloc-meeting','alliance','alliance',['Bedroom','Backyard — Patio','Storage Room','Bathroom'],{size:[4,7],hohNotInScene:true,noNoms:true,fx:{who:'all',warm:.3},when:c=>c.hasNoms&&c.hasEviction&&c.noms.length>=2&&c.count>=8},[
+    ['A','Everybody in? Close the door. We\'ve got to settle the vote this week. // Okay. {n1} or {n2}. Decision time.'],
+    ['B','I thought we were going {n2}. Did something change? // Do we have to decide tonight? I thought we had until Wednesday.'],
+    ['A','It might. I heard something this morning that makes me want to double check everybody. // It\'s better to know now. Then nobody can say they weren\'t told.'],
+    ['C','Heard what? // From who? Because everybody\'s saying something different.'],
+    ['A','That a couple of people outside this room are working to flip the vote. // That someone is campaigning really hard, and it\'s working.'],
+    ['D','That\'s not good. // Okay, that\'s a problem. Do we know who?'],
+    ['A','Not yet. That\'s the whole point of tonight. If you\'re wavering, say it now. // Not for sure. But if anyone has a doubt, I need to hear it before the vote.'],
+    ['B','I\'m not wavering. But I do feel bad about {n2}. // I\'m solid. I just want to make sure everyone else is.'],
+    ['*','I\'m good. // I\'m with the group. // Same.'],
+    ['C','Okay, then we\'re all in. If any of you flips, I\'ll know, and I will not forget it. // I trust everybody in this room. Let\'s not make me regret that.'],
+    ['A','Then it\'s settled. Nobody says a word. // Good. Let\'s go out there and act like nothing happened.'],
+    ['*','Vault. // Of course. // Not a word.']
+  ]);
+  S('hoh-room-hangout','social','crowd',['HOH Room'],{size:[4,6],anchor:'hoh',fx:{who:'all',warm:.5},when:c=>c.hoh&&c.count>=6},[
+    ['A','Okay, I\'m officially declaring this the best room in the house. // Come in, come in! Make yourself at home. Everybody grab a seat.'],
+    ['B','It\'s so much nicer than I imagined. Look at the view! // Okay, the bed. The BED. I need this bed.'],
+    ['C','Is that the HOH basket? Can I look? // Did you read the letters yet?'],
+    ['A','Don\'t touch the basket. Okay, you can look. // I\'ll read the letters at night. I want to savor it.'],
+    ['*','This is amazing. // I could stay in here forever. // Don\'t let anyone know I was in here.'],
+    ['B','Don\'t get used to this. I want it next week. // Okay, but seriously, how does it feel?'],
+    ['A','Honestly? Nerve-wracking. Everyone wants something from me. // It\'s great, but I\'m always worried about the decisions.'],
+    ['C','You\'re doing fine. Just stay true to yourself. // That\'s the cost of the key. Everybody looks at you differently.'],
+    ['A','That\'s the thing. I\'m trying to remember who my real friends are. // I know. It\'s weird. Everybody\'s so nice.'],
+    ['*','We\'ve got your back. // Ha! You can trust us. // Mostly.']
+  ]);
+
+  /* ===== drama with reasons, and the morning-after follow-ups ===== */
+  S('nom-confrontation','drama','hohnom',['HOH Room','Living Room','Backyard — Patio','Bedroom'],{fx:{tense:1.6},makes:{type:'argument',label:'the nomination conversation'},when:c=>c.hasNoms&&c.hoh},[
+    ['B','I need to talk to you. Right now. // Do you have a second? I\'m not going to yell. Probably.'],
+    ['A','Sure. What\'s up? // I know what this is about. Go ahead.'],
+    ['B','Why am I on the block? I thought we were good. // You put me up. After everything. I want to understand.'],
+    ['A','It\'s not personal. It\'s a game move. // I had to make a decision. It came down to numbers.'],
+    ['B','Don\'t say it\'s not personal. It\'s about me. It\'s always personal. // That\'s a line. And you know it.'],
+    ['A','Okay. I put you up because I felt I couldn\'t trust where you were. // I put you up because I heard things, and I couldn\'t ignore them.'],
+    ['B','Heard what? From who? You can\'t just say that and not tell me. // That\'s insulting. If you had a problem, you could have asked.'],
+    ['A','I\'m not going to give names. But it was more than one person. // I didn\'t want it to come to this. But I felt cornered.'],
+    ['B','You felt cornered? I\'m the one on the block! // That\'s not how friends act, and you know it.'],
+    ['A','I\'m sorry you\'re upset. But I did what I thought was best. // I get that you\'re angry. I would be too.'],
+    ['B','I\'m not asking for an apology. I\'m asking for the truth. // I just feel betrayed. That\'s the honest answer.'],
+    ['A','The truth is I like you, but I\'m playing to win. // I didn\'t do this to hurt you. It\'s not a betrayal. It\'s a game.'],
+    ['B','Fine. But I want you to know I\'m going to fight for my spot. // That\'s fine. But don\'t expect me to smile at you tomorrow.'],
+    ['A','I wouldn\'t expect you to. // Fair enough. Do what you have to do.']
+  ]);
+  S('rumor-confront','drama','any',['Living Room','Backyard — Patio','Kitchen','Bedroom'],{x:'disliked',fx:{tense:1.4},makes:{type:'rumor',label:'what {X} told me you said',x:'X'},when:c=>c.week>=2},[
+    ['A','I need to ask you something and I need you to be straight with me. // We need to talk. Somebody said something and it\'s been eating at me all day.'],
+    ['B','Okay. Go ahead. // That sounds ominous. What\'s going on?'],
+    ['A','{X} told me you said I\'m the one people should be worried about. // I heard you\'ve been telling people I\'m playing everybody.'],
+    ['B','That\'s not true. I would never say that. // I said no such thing. Who told you that?'],
+    ['A','{X}. Straight to my face. // It doesn\'t matter who. It\'s going around.'],
+    ['B','Then {X} is lying. Or twisting something I said. // Okay, think about it. Why would {X} tell you that? What does {X} get out of it?'],
+    ['A','That\'s what I keep asking myself. But then I wonder if you\'re the one lying. // I don\'t know. That\'s why I\'m here.'],
+    ['B','That hurts. I\'ve been straight with you since day one. // I get why you\'re upset. But you\'re accusing me of something I didn\'t do.'],
+    ['A','Then prove it. // I\'m not accusing. I\'m asking. Big difference.'],
+    ['B','How? I can\'t prove I didn\'t say something. // Let\'s go find {X} together and sort it out.'],
+    ['A','I\'m not ready for that. I need to think. // That\'s a good idea. But not right now. I\'m too angry.'],
+    ['B','Take your time. But please don\'t shut me out. // Okay. I\'m here when you\'re ready.']
+  ]);
+  S('behind-the-back','drama','any',['Kitchen','Living Room','Bedroom'],{x:'disliked',fx:{tense:1.5},makes:{type:'argument',label:'what you said when I wasn\'t around'},when:c=>c.week>=2},[
+    ['A','Can I ask what you said about me to {X} yesterday? // I need to know why you were talking about me.'],
+    ['B','What are you talking about? // I don\'t know what you mean.'],
+    ['A','{X} told me everything. You said I\'m too much. That I\'m exhausting. // I know what you said. You called me a liability.'],
+    ['B','That\'s not what I said! I said I was tired. That\'s it. // I was venting! That\'s not the same as saying it to someone I trust.'],
+    ['A','It sounded very specific when {X} said it. // You were venting about me. Behind my back. To someone who immediately told me.'],
+    ['B','If {X} told you that, then {X} is stirring the pot. // I\'m sorry. That was wrong, and I shouldn\'t have said it. I\'m just stressed.'],
+    ['A','It doesn\'t matter who told me. What matters is that you said it. // I\'m not mad you were stressed. I\'m mad you said it to someone else.'],
+    ['B','Okay. You\'re right. But I didn\'t mean it the way it sounded. // I should have come to you. I\'m sorry.'],
+    ['A','I need some space. // Right now, I don\'t know if I can trust you.'],
+    ['B','I understand. But please don\'t shut me out forever. // Okay. I\'ll give you space. I just hope we can fix this.']
+  ]);
+  S('alliance-argument','drama','alliance',['Bedroom','Backyard — Patio','Storage Room','Living Room'],{size:[3,4],fx:{tense:1,who:'AB'},makes:{type:'argument',label:'the disagreement about the vote'},when:c=>c.week>=2&&c.count>=6},[
+    ['A','Okay, I\'m going to be honest, I\'m frustrated. We said we\'d stick together, and I don\'t feel like that\'s happening. // I want to say something, and you\'re not going to like it.'],
+    ['B','What are you talking about? We\'ve been loyal the entire time. // Say it. We\'re all adults.'],
+    ['A','I heard one of us has been talking to the other side. // I think somebody in this group has a foot out the door.'],
+    ['B','That\'s a serious accusation. Who? // That\'s ridiculous. You can\'t just say that without proof.'],
+    ['C','Hold on. Let\'s not accuse anyone. We\'re all stressed. // We should talk about this calmly. We\'re on the same team.'],
+    ['A','I\'m not accusing. I\'m asking for honesty. // Then explain why I keep seeing the same two people whispering.'],
+    ['B','We\'re whispering because it\'s a house with cameras. Everyone whispers. // Because we\'re friends. Friends talk. That doesn\'t mean we\'re plotting.'],
+    ['C','Okay, but it\'s a fair question, and we should answer it. Are we all still with this group? // Everybody say it out loud. Are we in or not?'],
+    ['A','I\'m in. I\'ve always been in. // I\'m in, as long as I\'m not being lied to.'],
+    ['B','Fine. I\'m in. But I don\'t love being interrogated. // I\'m in. But I\'m not going to apologize for talking to other people.'],
+    ['C','Okay. That\'s the best we\'re going to get tonight. Let\'s sleep on it. // Let\'s take a breath. We\'ll figure it out in the morning.'],
+    ['A','Fine. But this isn\'t over. // I hope so.']
+  ]);
+  S('comp-fight','drama','crowd',['Kitchen','Backyard — Patio','Living Room'],{size:[3,5],groupTense:true,hohNotInScene:true,fx:{tense:1,who:'AB'},makes:{type:'argument',label:'the competition argument'},when:c=>hasHoh(c)&&!!c.W.hohComp&&c.count>=6},[
+    ['A','I\'m just going to say it. You didn\'t even try in that {hohcomp} comp. // Can we talk about the {hohcomp} comp? Because I\'m still upset.'],
+    ['B','Excuse me? I gave it everything I had. // Wow. Okay. Go ahead and explain that.'],
+    ['A','You dropped out the minute it got hard. That\'s not trying. // You stopped fighting at the first sign of trouble.'],
+    ['B','I was exhausted. I\'m not a machine. // You\'re one to talk. You were done before I was.'],
+    ['C','Okay, both of you, relax. It\'s over. {hoh} won. Let it go. // Not everything is a conspiracy. Some people are just tired.'],
+    ['A','I\'m not letting it go. If you want to be on the same team, you have to show up. // I\'m not saying it\'s a conspiracy. I\'m saying I expected more.'],
+    ['B','I do show up. I\'m the one who\'s been loyal this whole time. // That\'s not fair. I\'m doing my best.'],
+    ['C','Look, none of us won. Stop blaming each other. {hoh} is the one we should be worried about. // We need to get along. The real threat is {hoh}.'],
+    ['A','Fine. But I want it noted that I\'m disappointed. // Okay. I\'m done. But I\'m still annoyed.'],
+    ['B','Noted. // Whatever. Can we move on?']
+  ]);
+  S('passive-aggressive','drama','crowd',['Kitchen','Living Room','Backyard — Patio'],{size:[4,6],groupTense:true,fx:{tense:.5,who:'AB'},when:c=>c.minute>=T(12)&&c.count>=6},[
+    ['A','Oh, good, you\'re finally up. I made breakfast. For the people who were here. // Wow. Look who decided to join us.'],
+    ['B','I was sleeping. That\'s a thing people do. // I wasn\'t aware there was a roll call.'],
+    ['C','Can we all just have breakfast? Please? // Okay, who needs coffee? Let\'s all take a breath.'],
+    ['A','I\'m just saying, some of us do the dishes. // I\'m just saying, it\'s nice when people help.'],
+    ['B','Some of us do. I did them yesterday. Twice. // I\'m fine. Totally fine. Thanks for noticing.'],
+    ['D','Wow, it is so cold in here. And not because of the AC. // The vibes in this kitchen are insane today.'],
+    ['A','I\'m not going to start something. I\'m just going to eat. // Nobody\'s starting anything. I\'m just stating facts.'],
+    ['B','Great. Eat. Enjoy. Don\'t choke. // Wonderful. So glad we cleared the air.'],
+    ['C','Okay, I\'m going outside. Anybody want to join me? // Okay, this is fun. I\'m leaving.'],
+    ['D','I\'ll go. I need air. // Right behind you.']
+  ]);
+  S('vent-long','gossip','close',['Bathroom','Bedroom','Backyard — Patio','Storage Room'],{x:'disliked',fx:{warm:.4},when:c=>c.week>=2},[
+    ['A','I need to vent about {X}. Like, right now. // Okay, if I don\'t say this out loud, I\'m going to explode.'],
+    ['B','Go. I\'m all ears. // Okay. What did {X} do?'],
+    ['A','It\'s everything. {X} acts like everyone is beneath them. And I\'m sick of it. // {X} makes every conversation about {X}. I\'m so over it.'],
+    ['B','Okay. But is that everything? Or is there something specific? // I get it. But what happened today?'],
+    ['A','Today {X} told me to calm down. In front of everyone. // This morning, {X} walked past me and didn\'t say a word.'],
+    ['B','That\'s not great. But maybe {X} didn\'t mean it? // Hmm. Are you sure that wasn\'t just a bad day?'],
+    ['A','No. It\'s a pattern. I\'ve noticed it for days. // I don\'t think so. I\'ve seen this before.'],
+    ['B','Okay. I believe you. But what do you want to do about it? // Do you want me to say something? Because I will.'],
+    ['A','I don\'t know. I think I just need to put distance between us. // Don\'t say anything yet. I want to see if it keeps happening.'],
+    ['B','That\'s smart. Don\'t blow up. It\'ll only help {X}. // That\'s fair. You don\'t want to give {X} a reason to say it\'s about you.'],
+    ['A','You\'re right. Thank you for listening. // Thanks. I feel better already.']
+  ]);
+  S('you-have-changed','drama','frenemy',['Bedroom','Backyard — Patio','Storage Room','Kitchen'],{fx:{tense:.9,warm:.2},makes:{type:'argument',label:'what we said about how things have changed'},when:c=>c.week>=3},[
+    ['A','Can I say something real? You\'ve changed since we got here. // Do you have a minute? I don\'t know how to say this nicely.'],
+    ['B','Changed how? // That doesn\'t sound good.'],
+    ['A','At the beginning, you were the person I trusted most. Now I don\'t know what you\'re thinking. // We used to talk about everything. Now it\'s all business.'],
+    ['B','It\'s a game. That\'s what happens. // I\'ve been under a lot of pressure. It\'s not you.'],
+    ['A','It feels like me. It feels like you\'re pulling away. // I know. But it still hurts.'],
+    ['B','I\'m not pulling away. I\'m trying to survive. // I\'m sorry. I don\'t mean to.'],
+    ['A','That\'s the problem. You\'re surviving, and I\'m left wondering if I\'m next. // I just want the old version of you back.'],
+    ['B','I can\'t go back. And honestly, neither can you. // That version of me doesn\'t exist in here anymore.'],
+    ['A','That\'s a sad thing to say. // I hate that. But I hear you.'],
+    ['B','It\'s true, though. We both changed. // I\'m not saying we can\'t be friends. I\'m saying it\'s different.'],
+    ['A','Yeah. I guess so. // I\'ll think about it.']
+  ]);
+  S('house-fight-noms','drama','crowd',['Living Room','Kitchen'],{size:[7,11],groupTense:true,hohNotInScene:true,noNoms:true,fx:{tense:1.6,who:'AB'},makes:{type:'argument',label:'the fight over the nominations'},when:c=>c.hasNoms&&c.noms.length>=2&&c.count>=8&&c.day!=='Thursday'},[
+    ['A','I don\'t understand why {n1} is on the block. That makes no sense. // I want to know why {n1} and {n2} are the targets. Explain it to me.'],
+    ['B','Because {hoh} made a decision. It\'s not your call. // Not everything has to be explained to you.'],
+    ['A','It affects everybody. If we don\'t talk about it, we\'re just sheep. // This is a house, not a dictatorship.'],
+    ['C','Can everybody please calm down? Shouting isn\'t going to change it. // Okay, listen. Nobody here wants to be on the block.'],
+    ['B','I\'m not shouting. You\'re shouting. // I\'m just saying, if you want a say, win HOH.'],
+    ['A','That\'s the dumbest thing I\'ve ever heard. // Wow. That\'s a great attitude.'],
+    ['*','Both of you, stop. // This is so uncomfortable. // I\'m going to go outside.'],
+    ['D','Honestly, this is why I stay out of it. // Everyone\'s on edge. It\'s week after week of this.'],
+    ['C','We\'re all tired. We\'re all stressed. But we can\'t turn on each other. // Let\'s all take a breath.'],
+    ['A','Fine. But I want it on record that I disagree. // Fine. I\'m done. But I\'m not forgetting this.'],
+    ['B','Noted. // Whatever. Great.'],
+    ['*','Okay, I\'m going to bed. // Yeah. Let\'s all cool off. // Wow. That was intense.']
+  ]);
+  S('house-meeting','drama','crowd',['Living Room','Kitchen'],{size:[8,12],groupTense:true,fx:{tense:.6,who:'AB'},when:c=>c.minute>=T(10)&&c.count>=9},[
+    ['A','Okay, everybody, can I get your attention? We need to have a house meeting. // We need to talk about the kitchen. It\'s a disaster.'],
+    ['B','What now? // Seriously? Right now?'],
+    ['A','Somebody has been eating the food that\'s supposed to be for everyone. // The dishes. Somebody is not doing them. And I know who.'],
+    ['C','Who? Name names. // That\'s a serious accusation. Do you have proof?'],
+    ['A','I\'m not going to name names. But I\'ll tell you it\'s not me. // I don\'t need proof. I\'ve been cleaning up after the same people for a week.'],
+    ['B','If you\'re going to accuse somebody, say it to their face. // Everyone is doing their part. Stop acting like you\'re the only one.'],
+    ['*','I do the dishes! // I have never touched the good cheese. // Don\'t look at me.'],
+    ['D','Okay, let\'s make a schedule. Everyone gets a day. // Let\'s do chores. Everyone writes their name on a list.'],
+    ['A','That\'s fine. But I want it enforced. // Great. And if somebody skips, they do two days.'],
+    ['B','You\'re the one who\'s going to break it first. // Fine. I\'m in. But I\'m taking Saturdays.'],
+    ['*','Fair enough. // I\'ll sign up. // Can we please just eat?'],
+    ['C','Okay. Meeting adjourned. Everyone behave. // Good. Thank you. That wasn\'t so hard.']
+  ]);
+
+  /* ===== follow-ups: the house remembers what already happened ===== */
+  S('argument-makeup','emotional','thread',['Backyard — Patio','Bedroom','Kitchen','Backyard — Hammock'],{threadType:'argument',fx:{heal:2.2,warm:1.2},resolves:true,when:any},[
+    ['A','Hey. Can we talk? About {rc}. // I\'ve been thinking about {rc} all day. I don\'t like how it ended.'],
+    ['B','I don\'t either. I\'ve been trying to figure out what to say. // Same. I almost came to find you five times.'],
+    ['A','I was really upset. And I took it out on you. // I was angry, and I think some of it wasn\'t even about you.'],
+    ['B','I know. And I was defensive. I should have listened. // I think I was too, to be honest. I didn\'t want to hear it.'],
+    ['A','I don\'t want a stupid fight to ruin this. // I\'d rather have you as a friend than be right.'],
+    ['B','Me too. I\'m sorry for my part. // Honestly, same. I\'m sorry.'],
+    ['A','Thank you. I\'m sorry too. // Okay. Come here. We\'re good?'],
+    ['B','We\'re good. Let\'s not do that again. // We\'re good. But next time, I\'m yelling in the pool.'],
+    ['A','Deal. And if I ever have a problem, I\'ll come to you first. // Ha! Deal. Seriously though, thank you.']
+  ]);
+  S('argument-cold','drama','thread',['Kitchen','Living Room','Backyard — Patio'],{threadType:'argument',fx:{tense:.9},escalates:true,when:any},[
+    ['A','Don\'t. I don\'t want to talk right now. // Yeah, I\'m not doing this today.'],
+    ['B','You can\'t avoid me forever. We live in the same house. // We have to talk eventually. About {rc}.'],
+    ['A','Watch me. // I\'ll talk when I\'m ready.'],
+    ['B','That\'s ridiculous. I\'m trying to fix it. // Fine. But it\'s going to get really awkward in here.'],
+    ['A','You should have thought about that before. // It already is.'],
+    ['B','Unbelievable. I try to be the bigger person, and you shut me out. // Okay. Whatever you want.'],
+    ['A','You\'re the one who started it. // That\'s all I ask.'],
+    ['B','Fine. I\'m done trying. // Then we\'re done here.']
+  ]);
+  S('rumor-resolved','emotional','thread',['Backyard — Patio','Kitchen','Bedroom'],{threadType:'rumor',fx:{heal:1.5,warm:1},resolves:true,when:any},[
+    ['A','I talked to a couple of people about {rc}. I think I got it wrong. // I owe you an apology. About {rc}.'],
+    ['B','Okay. I\'m listening. // Go ahead.'],
+    ['A','I should have come to you instead of believing something I heard. // I jumped to conclusions. That\'s not who I want to be in here.'],
+    ['B','I appreciate that. It hurt, honestly. // Thank you. I was worried you\'d never believe me.'],
+    ['A','I\'m sorry. I trust you. I do. // I\'m sorry. It won\'t happen again.'],
+    ['B','Then let\'s agree to talk to each other first. Always. // Okay. And if somebody says something about me, ask me.'],
+    ['A','Deal. // Deal. And thank you.']
+  ]);
+  S('rumor-worse','drama','thread',['Living Room','Backyard — Patio','Kitchen'],{threadType:'rumor',fx:{tense:1.2},escalates:true,when:any},[
+    ['A','I did some digging, and it just keeps getting worse. About {rc}. // I\'ve been thinking about {rc}. I\'m not buying your explanation.'],
+    ['B','What are you talking about? We settled that. // I told you. It wasn\'t me.'],
+    ['A','Three people told me the same thing. // Funny how everybody remembers it the same way.'],
+    ['B','Because somebody is spreading it! You\'re falling for it. // You\'re making this bigger than it is.'],
+    ['A','I\'m not making anything. I\'m listening to the facts. // Maybe. But I don\'t trust you right now.'],
+    ['B','That\'s unfair. I\'ve done nothing wrong. // Then we have nothing left to talk about.'],
+    ['A','I guess not. // Fine.']
+  ]);
+  S('secret-checkin','emotional','thread',['Backyard — Hammock','Bedroom','Backyard — Lounge chairs','Kitchen'],{threadType:'secret',fx:{warm:1.2,depth:3},resolves:true,when:any},[
+    ['B','Hey. I\'ve been thinking about what you told me the other night. About {rc}. // I don\'t know if this is weird, but I wanted to check in on you.'],
+    ['A','Oh. Thank you. I wasn\'t sure if I should\'ve said anything. // That means a lot. I thought I\'d overshared.'],
+    ['B','You didn\'t. I\'m glad you trusted me. // Not at all. It made me feel closer to you.'],
+    ['A','It\'s been on my mind. Some days it\'s better. Some days it\'s harder. // I\'ve been okay. A little better, actually, now that someone knows.'],
+    ['B','If it gets heavy, come find me. Any time. // I\'m here. Even when it\'s three in the morning.'],
+    ['A','I will. Thank you. I mean it. // You\'re a good friend. That\'s not something I say lightly.'],
+    ['B','Come on. Let\'s go sit outside. // Okay. Let\'s get some air.']
+  ]);
+  S('cold-shoulder','drama','tension',['Kitchen','Living Room','Bedroom','Backyard — Patio'],{third:true,fx:{warm:.3},when:any},[
+    ['C','Okay, what is going on between you and {B}? You walked right past each other. // Did you and {B} have a fight? The whole house is talking about it.'],
+    ['A','Nothing. We\'re fine. // It\'s complicated.'],
+    ['C','That\'s not an answer. Come on. // That\'s a lie and you know it.'],
+    ['A','{B} said something I can\'t get past. I don\'t want to fight about it. // I\'m just trying to avoid it, okay? Easier that way.'],
+    ['C','Avoiding it isn\'t going to fix it. // It\'ll fester. Trust me. I\'ve seen it.'],
+    ['A','Maybe. But I\'m not ready to talk. // I know. I\'m just not there yet.'],
+    ['C','Okay. But when you\'re ready, don\'t wait too long. // Fine. I\'ll leave it alone. For now.'],
+    ['A','Thanks. I appreciate you not pushing. // I appreciate it. Really.']
+  ]);
+  S('friendship-grows','emotional','grown',['Backyard — Hammock','Backyard — Patio','Kitchen','Bedroom'],{marks:'grew',fx:{warm:1},when:c=>c.week>=3},[
+    ['A','Can I tell you something kind of embarrassing? I didn\'t think we\'d be friends. // You know what\'s funny? On day one, I would never have guessed we\'d end up like this.'],
+    ['B','Same! I thought you were intense. // Honestly, I thought you didn\'t like me. I was so wrong.'],
+    ['A','I was intimidated, I think. You always seemed so together. // I was. But then we started talking, and I found out you\'re a total goof.'],
+    ['B','Ha! I am a total goof. And a very good friend. // I can\'t believe it took us this long.'],
+    ['A','It\'s kind of nice to find a real friend in a game like this. // Honestly, it\'s the best thing that\'s happened to me in this house.'],
+    ['B','Same. Even if we have to compete eventually. // We\'ll figure that out. For now, I\'m just glad you\'re here.'],
+    ['A','Me too. Come on, let\'s get food. // I\'ll get the snacks. You find the seats.']
+  ]);
+  S('friendship-drifts','drama','fell',['Bedroom','Backyard — Patio','Kitchen'],{marks:'fell',fx:{tense:.4},when:c=>c.week>=3},[
+    ['A','Do you ever feel like we\'re not as close as we used to be? // Can I ask what happened to us?'],
+    ['B','I\'ve noticed it too. I don\'t know what changed. // I wish I knew. It feels like we\'re always on opposite sides now.'],
+    ['A','At the start we told each other everything. Now it\'s polite and careful. // It started with that argument, I think. We never really fixed it.'],
+    ['B','Maybe not. But I\'m not sure how to go back. // I\'ve been trying. I really have.'],
+    ['A','Me too. It\'s just hard when there\'s so much at stake. // I know. Everything feels like a game move.'],
+    ['B','It\'s a shame. I really liked what we had. // I miss it. I do.'],
+    ['A','Me too. Maybe it\'ll get better. // Let\'s see how the week goes.']
+  ]);
+  S('showmance-friends','gossip','crowd',['Kitchen','Bedroom','Backyard — Patio'],{size:[3,4],anchor:'flirtX',maxUses:3,when:c=>c.week>=2,fx:{warm:.3}},[
+  ['B','Okay, I need to ask. What is going on with you and {X}? // Everybody in the house is talking about it. You can tell us.'],
+  ['A','Nothing is going on! We\'re just friends. // We\'re just hanging out. It\'s not a big deal.'],
+  ['C','You\'re blushing. // Nobody spends that much time together just as friends.'],
+  ['A','Stop. I\'m not blushing. It\'s hot out here. // Okay, fine. We click. It\'s a connection. That\'s it.'],
+  ['B','Aw. That\'s adorable. // I knew it. I called it last week.'],
+  ['A','Don\'t make it weird. I don\'t want it to mess up my game. // Please don\'t say anything. We\'re keeping it low-key.'],
+  ['C','We won\'t. Your secret\'s safe. // We\'re just happy for you. Seriously.'],
+  ['B','But we\'re going to tease you. A lot. // But I want updates.']
+]);
+
+  /* ===== more of the house: gatherings, rituals and everyday chaos ===== */
+  S('wake-up-chaos','social','crowd',['Kitchen','Living Room','Bedroom'],{size:[7,13],fx:{who:'all',warm:.3},when:c=>c.minute<T(12)},[
+    ['A','Is it morning? Please tell me it\'s not morning. // Who turned the lights on? I will find you.'],
+    ['B','It\'s almost noon. We\'ve been awake for hours. You\'re the only one who slept through the alarm. // I made coffee. You\'re welcome. Come get it.'],
+    ['C','I\'m not a person until I\'ve had coffee. Don\'t talk to me. // Whoever finished the milk, I\'m coming for you.'],
+    ['*','Good morning to everybody except the milk thief. // Is there any food left? // I heard somebody snoring until four.'],
+    ['D','It was me. I know. I\'m sorry. I can\'t help it. // Okay, it wasn\'t me. It was definitely the person who\'s awake and pretending not to be.'],
+    ['*','Ha! Confess. // We had a vote, and it was unanimous. // I put a pillow over my head.'],
+    ['A','Can we make a real breakfast today? Everybody pitches in? // I\'ll do eggs if somebody else does toast.'],
+    ['B','I call toast. And whoever messes up the toaster has to apologize publicly. // Done. I\'m on eggs. Nobody breathe on me.'],
+    ['*','I\'ll set the table. // I\'ll do the dishes after, I promise. // Somebody check on the people still in the bedroom.'],
+    ['C','Okay, this is actually a nice morning. // See? I can be a person.']
+  ]);
+  S('karaoke','fun','crowd',['Living Room','Backyard — Patio'],{size:[7,12],fx:{who:'all',warm:.5},when:c=>c.minute>=T(17)&&c.count>=7},[
+    ['A','Okay, karaoke. Everyone has to sing one song. No excuses. // I\'m making a list. Who\'s going first? Raise your hand.'],
+    ['B','I do not sing. I will hold your coats. // Not a chance. I\'m a professional when I\'m in the shower.'],
+    ['C','Everybody sings. Rules are rules. // Come on. I\'ll go first if somebody else goes second.'],
+    ['*','I\'ll go second. // I\'m picking a really sad song. // Somebody get the lyrics.'],
+    ['C','Okay. Here I go. Nobody laugh. // Okay, I\'m going to sing it and I\'m not going to be good.'],
+    ['*','You\'re doing great! // That was a note. I think. // Louder! Louder!'],
+    ['B','Okay, fine. I\'ll go. But I\'m not looking at any of you. // Okay, my turn. And I\'m doing it with feeling.'],
+    ['D','Oh no. // Somebody get a bucket. // Wait, that was actually good?'],
+    ['*','I\'m crying. // Encore! // Okay, who\'s next?'],
+    ['A','This is the best night we\'ve had in weeks. // Seriously. I\'m going to remember this.']
+  ]);
+  S('truth-or-dare','fun','crowd',['Backyard — Patio','Living Room','Backyard — Pool'],{size:[6,10],cluster:true,fx:{who:'all',warm:.4},when:c=>c.minute>=T(18)},[
+    ['A','Truth or dare. Everybody plays, and nobody gets to pass. // Okay, we\'re playing truth or dare. Spin the bottle. Somebody find a bottle.'],
+    ['B','This is a terrible idea. Count me in. // I\'m always a dare. Don\'t even ask.'],
+    ['C','Okay, spin. It\'s pointing at {B}. Truth or dare? // {B}, you\'re up. Choose.'],
+    ['B','Dare. Obviously. // Truth. I\'m scared of the dare.'],
+    ['A','I dare you to do a runway walk across the entire living room. In a towel. // Okay, truth: what\'s the weirdest thing you\'ve done in this house?'],
+    ['B','Fine. Watch and learn. // Okay. I\'ve talked to the plants. Twice. They didn\'t answer.'],
+    ['*','That was incredible. // Ten out of ten. // I\'m never going to forget that.'],
+    ['C','My turn! Spin it! // I want to go next. Bring it.'],
+    ['*','Truth: who\'s your favorite person in here? // Dare: sing the national anthem. Loudly. // Truth: first thing you\'re doing when you leave?'],
+    ['D','Oh, I\'m answering that last one. Pizza. Two of them. // Okay, I\'m doing the dare. Don\'t laugh.'],
+    ['*','We\'re laughing. // This is the best. // Spin again.']
+  ]);
+  S('trivia-night','fun','crowd',['Living Room','Backyard — Patio'],{size:[6,11],fx:{who:'all',warm:.3},when:c=>c.minute>=T(15)},[
+    ['A','House trivia. Everybody writes down one fact about themselves, and we guess who it is. // Okay, trivia: who knows the most about this house? Let\'s find out.'],
+    ['B','I\'m going to win. I\'ve been paying attention. // This is a terrible idea. I can\'t even remember what we had for lunch.'],
+    ['C','Okay, first one. "I have never been on a plane." Whose is that? // First fact: "I\'ve eaten the same breakfast every day for ten years." Who?'],
+    ['*','Is that you? // That has to be {C}. // Oh, I know exactly who that is.'],
+    ['D','Wow, you guys know me too well. Fine, it\'s me. // Not me. I\'m the plane person. It\'s a long story.'],
+    ['A','Next one. "I once ate an entire birthday cake by myself." // Okay, "I\'ve cried at a commercial." Raise your hand if it\'s you.'],
+    ['*','Me. No shame. // That\'s definitely {B}. // We all cried at that commercial.'],
+    ['B','Okay, I\'m going to be honest, this is the most fun I\'ve had in days. // I\'m learning more about you people than I did in three weeks of talking.'],
+    ['*','That\'s the point! // Do another one! // I\'m starting to like you all.'],
+    ['C','Final round. Loser has to do everybody\'s dishes. // Okay, last one. And I\'m not telling you who wrote it.']
+  ]);
+  S('food-ran-out','drama','crowd',['Kitchen','Living Room'],{size:[7,12],fx:{tense:.4,who:'AB'},when:c=>c.minute>=T(12)&&c.count>=7},[
+    ['A','Where did all the food go? We had a full shelf yesterday. // I swear somebody is hoarding snacks. I\'m not naming names.'],
+    ['B','Don\'t look at me. I haven\'t touched anything. // If you\'re accusing me, say it to my face.'],
+    ['C','Okay, okay. Nobody\'s accusing anybody. We just need a plan. // Can we all agree to share what\'s left?'],
+    ['*','I was told there\'d be pizza. // Who ate the last of the cereal? // I\'m so hungry I could cry.'],
+    ['A','It\'s not about the cereal. It\'s about respect. // It\'s about being fair. I\'ve been rationing for days.'],
+    ['B','You\'re being dramatic. It\'s food. // That\'s fine. But if we run out, nobody gets to complain.'],
+    ['D','Let\'s make a list. Everybody gets a portion, and nobody sneaks. // What if we do a house meeting? Everybody says what they\'ve eaten.'],
+    ['*','I second that. // This is exactly what we need. // Honestly, I confess. I ate half a jar of peanut butter.'],
+    ['*','I knew it! // Of course it was you. // I\'m not even mad. I\'m impressed.'],
+    ['C','Fine. We start fresh tomorrow. Everybody gets a portion. // Okay. Let\'s agree. And let\'s hope the food comes soon.']
+  ]);
+  S('lights-out','emotional','crowd',['Bedroom','Living Room'],{size:[7,11],fx:{who:'all',warm:.6},when:late},[
+    ['A','Is everybody awake? I can\'t sleep. // Okay, I know it\'s late, but can we talk for a minute?'],
+    ['B','I\'m up. I can\'t turn my brain off. // Same. I keep thinking about tomorrow.'],
+    ['*','I\'m up too. // Me. // Don\'t start without me.'],
+    ['A','Do you guys ever feel like you\'re going to miss this place? Even the bad parts? // This house is going to feel so strange when it\'s over.'],
+    ['B','Honestly, yes. Even the arguing. // I think about that every night. How we\'ll go back to regular life.'],
+    ['C','I\'ll miss the late-night talks. And the snacks. And the people. // I\'ll miss feeling like I\'m part of something.'],
+    ['*','Aw. // That\'s sweet. // I\'m going to cry. I swear.'],
+    ['D','Okay, but you know what I won\'t miss? The snoring. // I won\'t miss the bathroom line.'],
+    ['*','Ha! Hey! // That\'s fair. // Seriously, who is it?'],
+    ['A','Okay. Let\'s try to sleep. Big day tomorrow. // Good night, everybody. Love you guys. Sort of.']
+  ]);
+  S('hot-tub-crowd','social','crowd',['Backyard — Hot Tub'],{size:[5,8],cluster:true,fx:{who:'all',warm:.5},when:c=>c.minute>=T(19)},[
+    ['A','This is the best idea anybody\'s had all week. // Can we just stay in here forever?'],
+    ['B','It\'s a little crowded, but I\'ll allow it. // Move your feet. This is my spot.'],
+    ['C','What do you all miss the most from home? Besides your phone. // Okay, best food you\'re going to eat when you get out. Go.'],
+    ['*','A cheeseburger. // My mom\'s cooking. // Real coffee. // My bed.'],
+    ['D','I miss my dog. I know that\'s embarrassing. // My dog, too. Don\'t tell anyone.'],
+    ['*','That\'s not embarrassing. // Aw. // I miss my dog, too. Weirdly.'],
+    ['A','What do you think everyone\'s watching at home? // What do you think they\'re saying about us?'],
+    ['B','They\'re probably yelling at their TVs. // I don\'t want to know. I\'m scared.'],
+    ['*','Ha! Same. // I think my mom is crying. // I bet my friends are betting on me.'],
+    ['C','Alright. Five more minutes, then I\'m getting out. // Not me. I\'m turning into a raisin on purpose.']
+  ]);
+  S('sunday-brunch','social','crowd',['Kitchen','Backyard — Patio'],{size:[7,12],fx:{who:'all',warm:.4},when:c=>c.day==='Sunday'&&c.minute<T(14)},[
+    ['A','Okay, it\'s Sunday. We\'re doing brunch. Everyone gets a job. // Sunday brunch! Who\'s on pancakes?'],
+    ['B','I\'ll do pancakes. But somebody has to flip. // I\'ll do bacon. Don\'t let anyone near my pan.'],
+    ['C','I\'ll cut fruit. And I\'ll eat half while I do it. // I\'ll set the table. Somebody find more chairs.'],
+    ['*','I\'ll make the coffee. // I can do eggs. // I\'ll sit here and supervise.'],
+    ['D','Supervising isn\'t a job. // That\'s not a thing. Get up.'],
+    ['*','It is a very important job. // I\'m just saying, somebody has to watch. // Okay, fine. I\'ll cut something.'],
+    ['A','Everybody, sit. Let\'s eat. And no game talk until the plates are empty. // Okay. First one to mention nominations does the dishes.'],
+    ['B','That\'s going to be a very short brunch. // Challenge accepted.'],
+    ['*','Ha! // I\'ll behave. Mostly. // Pass the syrup.']
+  ]);
+  S('goodbye-eve','emotional','crowd',['Living Room','Backyard — Patio','Kitchen'],{size:[7,12],noNoms:true,fx:{who:'all',warm:.6},when:c=>c.day==='Wednesday'&&c.minute>=T(19)&&c.hasNoms&&c.noms.length>=2&&c.hasEviction&&c.count>=7},[
+    ['A','I don\'t know what\'s going to happen tomorrow, but I want to say something before it does. // Can everyone come in here? I just want us all in one place.'],
+    ['B','That sounds ominous. // Okay. What\'s going on?'],
+    ['A','Nothing. I just don\'t want tomorrow to be the end of everything we\'ve built. Whoever goes, they\'re still one of us. // I think we should all say something nice about {n1} and {n2}. Both of them.'],
+    ['C','That\'s a good idea. {n1}, you\'ve been so kind. You always made me laugh when I needed it. // I agree. {n2}, you\'re one of the most real people I\'ve met.'],
+    ['*','Same. // We love you both. // Seriously. // This isn\'t goodbye. Not yet.'],
+    ['D','Okay, now I\'m crying. // I hate this part of the week. Every single time.'],
+    ['*','Come here. // Group hug. // Whatever happens tomorrow, you\'re family.'],
+    ['A','Okay. Enough. Let\'s get through this. Together. // Okay. I\'m going to bed. Love you all.']
+  ]);
+  S('hometown-stories','personal','crowd',['Backyard — Lounge chairs','Living Room','Backyard — Patio'],{size:[4,7],cluster:true,fx:{who:'all',warm:.5},when:evening},[
+    ['A','Tell me about where you grew up. Everybody. Go. // Okay, I\'m curious. What was it like where you grew up?'],
+    ['B','I grew up in {B.house}. It was loud, but I loved it. // It was a small place. Everybody knew everybody. I couldn\'t get away with anything.'],
+    ['C','Mine was the opposite. {C.house}. Honestly, it made me independent. // I grew up in {C.house}. It made me who I am.'],
+    ['*','That\'s so different from mine. // I love that. // I can picture it.'],
+    ['A','What\'s the first thing you do when you get home? // What\'s something you miss that you don\'t get anywhere else?'],
+    ['B','Hug my family. Then eat. Then sleep for three days. // Honestly, I\'d go sit on my porch. That\'s it.'],
+    ['C','I\'d walk around my neighborhood. Every street. // Call my grandparents. They\'ve been watching every minute.'],
+    ['*','Same. // That\'s so sweet. // I\'m going to cry.'],
+    ['D','This is why I like these nights. We\'re all just people. // Sometimes I forget I\'m in a game and not just in a really weird summer camp.']
+  ]);
+  S('prank-war','fun','crowd',['Kitchen','Bedroom','Living Room'],{size:[4,8],cluster:true,fx:{who:'all',warm:.4},when:c=>c.minute>=T(11)},[
+    ['A','Okay, I have a plan. Everybody keep a straight face. // Shh. Nobody say anything. {B} is coming.'],
+    ['B','Why are you all being weird? What did you do? // What\'s going on? Why is everyone staring at me?'],
+    ['C','Nothing. We\'re just happy to see you. // Nothing at all. Go ahead, sit down.'],
+    ['*','Yeah, sit! // We saved you a seat. // Totally normal.'],
+    ['B','Okay, I\'m not sitting. Something is off. // I don\'t trust any of you.'],
+    ['A','Fine. But if you don\'t sit, you\'ll never know. // Suit yourself. Your loss.'],
+    ['*','Ha! // He\'s not falling for it. // Somebody push him.'],
+    ['B','What did you do to my bed? Oh my god. // If this is what I think it is, I\'m getting revenge.'],
+    ['C','It\'s just a little water. // It\'s a harmless joke. Don\'t be so dramatic.'],
+    ['*','We\'re so dead. // Run! // I\'m not involved. I was never here.']
+  ]);
+  S('three-way-talk','gossip','crowd',['Kitchen','Backyard — Patio','Bedroom'],{size:[3,4],cluster:true,x:'disliked',y:true,fx:{who:'AB',warm:.3},when:c=>c.week>=2},[
+    ['A','Okay, I\'m only going to say this once, with only the three of us. I think {X} and {Y} are working together. // Can I run something by you guys? I think {X} and {Y} have been spending a lot of time together.'],
+    ['B','I\'ve noticed too. They always seem to end up in the same room. // I thought it was just me. They\'re definitely close.'],
+    ['C','Close, or working together? Those aren\'t the same thing. // They could just be friends. Not everything is a conspiracy.'],
+    ['A','Maybe. But look at who they\'re talking to, and who they\'re ignoring. // True. But look at the timing. Every time something happens, they\'re together.'],
+    ['B','That\'s fair. And if they are, that changes our math. // Okay. That\'s a pattern. I don\'t love it.'],
+    ['C','So what do we do? Just watch? // Do we say something to them?'],
+    ['A','We watch. We don\'t say anything. If it\'s real, it\'ll show. // We stay friendly. And we count our own votes.'],
+    ['B','Okay. Agreed. And nobody tells anyone we talked about it. // Smart. I like it.']
+  ]);
+
+  /* ===== the whole house is talking: speculation, reactions, circles ===== */
+  S('house-speculation','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[6,10],hohNotInScene:true,fx:{who:'all',warm:.2},when:c=>c.hoh&&!c.hasNoms&&c.count>=8},[
+    ['A','Okay, I\'m just going to say it out loud, because we\'re all thinking it. Who is {hoh} putting up? // Anybody know anything about the noms? Because I\'ve got nothing.'],
+    ['B','I heard {hoh} wants to keep it quiet until the ceremony. // I think {hoh} is going to surprise everyone.'],
+    ['C','Everybody\'s guessing. It\'s going to be someone nobody expects. // I don\'t care who it is, as long as it\'s not me.'],
+    ['*','That\'s what everybody says. // I\'ve been nice to {hoh} all day. // I made {hoh} breakfast. I\'m hoping that counts.'],
+    ['D','The safe ones are whoever {hoh} spends the most time with. // Look at who gets invited upstairs. That\'s the safe list.'],
+    ['A','So who\'s been invited upstairs? // That\'s not a good sign for the people who haven\'t.'],
+    ['*','I\'ve been up there twice. // I haven\'t. Should I be worried? // Ha! Yes.'],
+    ['B','Everybody stay calm. We\'ll know soon enough. // Panicking doesn\'t help. Eat something.'],
+    ['*','Easy for you to say. // I\'m not hungry. // I need to sit down.']
+  ]);
+  S('house-nom-reaction','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[6,10],hohNotInScene:true,noNoms:true,fx:{who:'all',warm:.2},when:c=>c.hasNoms&&c.noms.length>=2&&c.hoh&&!c.vetoDone&&c.count>=8&&(c.day==='Friday'||c.day==='Saturday')},[
+    ['A','So it\'s {n1} and {n2}. That was not what I expected. // Okay, can we talk about {n1} and {n2}? Because I\'m shocked.'],
+    ['B','Honestly, I\'m not surprised about {n1}. It makes sense for {hoh}. // I thought {hoh} would go bigger.'],
+    ['C','{n2} is the one that surprised me. I thought they were friends. // It\'s a weird pair. I can\'t tell what the plan is.'],
+    ['*','The plan is probably the Veto. // It depends on who plays. // I think it\'s a pawn situation.'],
+    ['D','Or it\'s not a pawn. And {hoh} actually wants one of them out. // We shouldn\'t guess. We should watch who {hoh} talks to.'],
+    ['A','Either way, we need the Veto to land on the right person. // This week is going to be tense.'],
+    ['*','Are we sure nobody told us anything? // I\'m a little relieved, I\'ll be honest. // Me too, and I feel terrible about it.'],
+    ['B','Don\'t feel terrible. This is how the game works. // Go be nice to {n1} and {n2}. They need friends right now.']
+  ]);
+  S('house-pov-watch','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[5,9],povNotInScene:true,fx:{who:'all',warm:.2},when:c=>c.povDone&&!c.vetoDone&&c.pov&&c.count>=7},[
+    ['A','Okay, everybody keep an eye on {pov}. Whatever {pov} says next matters. // Has anybody talked to {pov} since the Veto?'],
+    ['B','Not yet. {pov} went straight upstairs. // {pov} is being very quiet.'],
+    ['C','That\'s the smart move. Everybody\'s going to lobby. // That\'s a lot of pressure. I wouldn\'t want to be {pov}.'],
+    ['*','I wouldn\'t. // I\'d use it on the nicest person. // I\'d just enjoy it for a minute.'],
+    ['D','Does anybody know what {pov} is thinking? // I\'ve got a feeling {pov} is going to surprise us.'],
+    ['A','If {pov} uses it, who goes up? That\'s the real question. // If {pov} doesn\'t use it, then nothing changes. That might be worse.'],
+    ['*','I\'m not going to say a word. // Everyone stay calm. // We\'ll know Monday.'],
+    ['B','Right. Let\'s not chase. Let {pov} breathe. // Let\'s all just eat dinner and act normal.']
+  ]);
+  S('eviction-eve-chatter','strategy','crowd',['Living Room','Kitchen','Backyard — Patio'],{size:[5,9],noNoms:true,fx:{who:'all',warm:.2},when:c=>c.hasEviction&&c.noms.length>=2&&(c.day==='Wednesday'||c.day==='Thursday-pre-eviction')&&c.count>=7},[
+    ['A','Does anybody actually know who\'s going home tomorrow? Because I can\'t tell. // I\'ve heard three different versions today. It\'s impossible to know.'],
+    ['B','I think it\'s close. A lot of people are saying they\'re undecided. // Everyone\'s lying to somebody. That\'s the only thing I\'m sure of.'],
+    ['C','What do you all want to happen? Honestly. // Who do you want to see stay? Not who you\'re voting for. Who you want.'],
+    ['*','I want {n1} to stay. // I want {n2} to stay. // I want a quiet week.'],
+    ['D','You can\'t want both. One of them has to go. // That\'s the cruel part. They\'re both good people.'],
+    ['*','That\'s true. // It\'s so hard. // I hate this part.'],
+    ['A','Whatever happens, let\'s be kind to whoever goes. // Whoever leaves, let\'s send them out with love.'],
+    ['B','Agreed. Let\'s try to sleep. // Everybody breathe. It\'ll be over tomorrow.']
+  ]);
+  S('gossip-circle','gossip','crowd',['Kitchen','Backyard — Patio','Bedroom','Backyard — Lounge chairs'],{size:[4,7],cluster:true,x:'disliked',fx:{who:'AB',warm:.2},when:c=>c.week>=2},[
+    ['A','Okay, nobody repeat this. But did you see what {X} did today? // I have to tell somebody about {X}.'],
+    ['B','What did {X} do now? // Oh no. What happened?'],
+    ['A','{X} walked into the kitchen, looked at all of us, and said "must be nice." Just like that. // {X} spent twenty minutes telling me everybody else is playing wrong.'],
+    ['C','That is so {X}. // That tracks. {X} has been strange all week.'],
+    ['*','I noticed that too. // Honestly, I don\'t know why anyone is surprised. // I like {X}, but that\'s a lot.'],
+    ['D','Careful. Some of you are going to be in the same alliance as {X} eventually. // Be careful what you say. Walls have ears. Also cameras.'],
+    ['*','Ha! True. // We\'re all being filmed. // Whatever, I stand by it.'],
+    ['A','Fine. Subject change. What are we having for dinner? // Okay. Lesson learned. Let\'s talk about food.']
+  ]);
+  S('advice-circle','personal','crowd',['Bedroom','Backyard — Lounge chairs','Backyard — Patio'],{size:[4,6],cluster:true,fx:{who:'all',warm:.6},when:evening},[
+    ['A','Can I ask for advice? And everybody has to be honest. // I need a group opinion. Don\'t laugh.'],
+    ['B','Go ahead. // Okay. I\'m listening.'],
+    ['A','There\'s somebody in here I really click with, and I don\'t know if it\'s real or if it\'s just because we\'re stuck in a house. // I think I\'m developing feelings for someone. I don\'t know if I should say something.'],
+    ['C','Do you trust them? That\'s the most important part. // What does your gut say? Not your brain. Your gut.'],
+    ['A','I do. But I\'m scared it\'ll mess up my game. // My gut says yes. My brain says no.'],
+    ['*','Then go with your gut. // I\'ve seen people regret not saying anything. // Just don\'t do it in front of the whole house.'],
+    ['D','Honestly, everything about this house is magnified. You\'re not crazy for feeling something. // Take it slow. Get to know them better first.'],
+    ['A','Thank you. All of you. That actually helps. // I knew I could count on you guys.'],
+    ['*','Anytime. // Tell us everything. // Good luck.']
+  ]);
+  S('cheer-up-circle','emotional','crowd',['Bedroom','Living Room','Backyard — Patio'],{size:[4,7],cluster:true,fx:{who:'all',warm:.7},when:any},[
+    ['B','Hey. Are you okay? You\'ve been quiet all day. // We\'ve been worried about you. Come sit with us.'],
+    ['A','I\'m fine. I just need a minute. // I\'m just tired. And homesick. And nervous.'],
+    ['C','You don\'t have to be fine. You\'re allowed to have a bad day. // Come here. Tell us what\'s going on.'],
+    ['A','It\'s everything. The game, the pressure, being away from my people. It all caught up with me. // I just feel like I\'m always on, and I\'m so tired of it.'],
+    ['*','We\'ve all been there. // You\'re not alone. // That\'s what we\'re here for.'],
+    ['D','Do you want a hug? Or do you want me to make you laugh? Or both? // I can do the voice thing if you want.'],
+    ['A','Both. Please. // Okay, do the voice thing.'],
+    ['*','Ha! // I\'ll go get snacks. // I\'ll put on music.'],
+    ['A','Thank you. Seriously. You guys are the reason I\'m still here. // I feel so much better. Thank you.']
+  ]);
+  S('alliance-big-meeting','alliance','alliance',['Bedroom','Backyard — Patio','Storage Room','Living Room'],{size:[5,8],fx:{who:'all',warm:.3},when:c=>c.alliances.some(x=>x.members.length>=5)&&c.week>=2},[
+    ['A','Okay, everybody here? Let\'s do a check-in. Where is everybody\'s head this week? // Thanks for coming. I want to make sure we\'re all on the same page.'],
+    ['B','I\'m good. I\'m with the group. I just don\'t love how loud some people are getting. // I\'m solid. But I want to talk about who\'s outside this group and still dangerous.'],
+    ['C','That\'s the thing. We\'re the biggest group in the house. Everybody can see us. // The bigger we get, the more of a target we become.'],
+    ['D','So what do we do? Break up the optics? Sit apart at dinner? // Honestly, we need to look less like a group.'],
+    ['*','That\'s smart. // I hate it, but it\'s smart. // How do we do that without looking suspicious?'],
+    ['A','We spread out. Sit with other people. Be friendly. But we stay loyal. // We act like friends with everybody. And the votes stay with us.'],
+    ['B','What if somebody starts a rumor to split us? // And what about the quiet ones? Can we trust all of them?'],
+    ['*','That\'s what I\'m worried about. // I trust everybody here. For now. // Let\'s all agree to bring problems to the group.'],
+    ['C','Deal. If anybody hears something, we meet here. // Good. Same time tomorrow. Everybody keep their eyes open.']
+  ]);
+
   /* ---------- filling a scene with real people ---------- */
+  const ROLES='ABCDEFGHIJKL'.split('');
+  const BIO_KEYS=['famrole','sib','house','kid','fear','dream','embar','regret','love','talent','peeve','comfort','proud'];
   function sceneTokens(c,P){
     const t={};
-    ['A','B','C','D'].forEach(r=>{if(P[r])t[r]=nick(P[r]);});
+    ROLES.forEach(r=>{if(P[r]){t[r]=nick(P[r]);const b=bioFor(c.s,P[r]);BIO_KEYS.forEach(k=>{t[r+'.'+k]=b[k];});}});
     if(P.X)t.X=nick(P.X);
+    if(P.Y)t.Y=nick(P.Y);
+    if(P.list)t.crowd=String(P.list.length);
     if(c.hoh)t.hoh=nick(c.hoh);
     c.hohNoms.forEach((h,i)=>{t['hn'+(i+1)]=nick(h);});
     c.noms.forEach((h,i)=>{t['n'+(i+1)]=nick(h);});
@@ -1295,9 +2450,12 @@
     if(c.povPlayers.length)t.pp=joinNames(c.povPlayers.map(nick));
     if(c.W.evict&&c.hasEviction){const g=c.s.houseguests.find(p=>p.id===c.W.evict.evictedId);const st=c.noms.filter(h=>g&&h.id!==g.id);if(g)t.goer=nick(g);if(st.length)t.stayer=joinNames(st.map(nick));}
     if(P.alliance)t.ally=P.alliance.name||'the alliance';
+    if(P._thread)t.rc=P._thread.label;
+    if(c.W.hohComp)t.hohcomp=c.W.hohComp;
+    if(c.W.povComp&&c.povDone)t.povcomp=c.W.povComp;
     return t;
   }
-  function fill(str,tok){let bad=false;const out=str.replace(/\{(\w+)\}/g,(m,k)=>{if(tok[k]==null){bad=true;return m;}return tok[k];});return bad?null:out;}
+  function fill(str,tok){let bad=false;const out=str.replace(/\{(\w+(?:\.\w+)?)\}/g,(m,k)=>{if(tok[k]==null){bad=true;return m;}return tok[k];});return bad?null:out;}
 
   /* ---------- choosing who is in a scene ---------- */
   function weightOf(p,U){return 1/(1+1.5*(U.app[p.id]||0)+.15*(U.total[p.id]||0));}
@@ -1306,7 +2464,6 @@
     const ws=list.map(wf),sum=ws.reduce((a,b)=>a+b,0);if(!(sum>0))return pick(list);
     let r=Math.random()*sum;for(let i=0;i<list.length;i++){r-=ws[i];if(r<=0)return list[i];}return list[list.length-1];
   }
-  const pairKey=(a,b)=>[a.id,b.id].sort().join('|');
   function excludedIds(c,sc){
     const ex=new Set();
     if(sc.hohNotInScene&&c.hoh)ex.add(c.hoh.id);
@@ -1317,6 +2474,10 @@
     if(sc.needEntry&&c.W.entry)ex.add(c.W.entry.entrantId);
     if(sc.needOut)c.noms.forEach(h=>ex.add(h.id));
     if(sc.notPlayers)c.povPlayers.forEach(h=>ex.add(h.id));
+    if(sc.noNoms)c.noms.forEach(h=>ex.add(h.id));
+    if(sc.replNotInScene&&c.repl)ex.add(c.repl.id);
+    if(sc.noHohNoms&&c.hohNoms)c.hohNoms.forEach(h=>ex.add(h.id));
+    if(sc.replNotInScene&&c.saved)ex.add(c.saved.id);
     return ex;
   }
   function ready(c,sc){
@@ -1337,14 +2498,28 @@
     if(sc.needTwoNoms&&c.noms.length<2)return false;
     if(sc.needAllyNom&&!c.alliances.length)return false;
     if(sc.needAllyHohNom&&!(c.hoh&&c.alliances.length&&c.hohNoms.length))return false;
+    if(sc.needHoh&&!c.hoh)return false;
+    if(sc.needPov&&!c.pov)return false;
+    if(sc.needNoms&&!c.noms.length)return false;
+    if(sc.needBday&&!c.s.houseguests.some(p=>c.activeIds.includes(p.id)&&bioFor(c.s,p).bdayWeek===c.week))return false;
+    if(sc.size&&c.count<sc.size[0])return false;
+    if(sc.maxUses&&c._U&&(c._U.fam[sc.family]||0)>=sc.maxUses)return false;
     return true;
   }
+  const threatOf=p=>{const r=p.ratings||{};return ((r.strategic||50)+(r.social||50)+(r.physical||50)*.8+(r.mental||50)*.8)/3.6;};
+  const sizeOf=sc=>sc.size||({solo:[1,1],group:[3,5],alliance:[3,4],allynom:[3,3]}[sc.pair])||[2,2];
+  const ROLE_OF=(P,p)=>ROLES.find(r=>P[r]&&P[r].id===p.id);
+
   function choose(c,sc,U){
     const ex=excludedIds(c,sc);
     const people=c.active.filter(p=>!ex.has(p.id));
     const s=c.s,P={};
     const W2=p=>weightOf(p,U);
+    const ft=(a,b)=>ftone(U,a,b);
     const inPeople=h=>people.some(p=>p.id===h.id);
+    const byId=id=>people.find(p=>p.id===id)||null;
+    // Anybody who is upset with someone does not casually hang out with them (feed memory).
+    const tw=(a,b)=>{const t=peekBond(U,a,b).tension;if(FRIENDLY_KINDS.has(sc.kind))return t>=1.5?.05:1;if(sc.kind==='drama')return 1+t*1.2;return 1;};
     const soloA=()=>{
       let a=null;
       if(sc.isDenHolder){a=c.W.den&&people.find(p=>p.id===c.W.den.winnerId);}
@@ -1367,12 +2542,12 @@
     else if(pm==='hoh'){if(!c.hoh)return null;P.A=c.hoh;P.B=wpick(people.filter(p=>p.id!==c.hoh.id),p=>W2(p)*(1+Math.max(0,socialScore(s,c.hoh,p))/40)**2);}
     else if(pm==='hohnom'){
       if(!c.hoh)return null;const pool=c.noms.filter(h=>h.id!==c.hoh.id&&inPeople(h));if(!pool.length)return null;
-      P.A=c.hoh;P.B=wpick(pool,W2);const t=tone(s,P.A,P.B);if(sc.needTense&&!(t==='tense'||t==='frenemy'))return null;
+      P.A=c.hoh;P.B=wpick(pool,W2);const t=ft(P.A,P.B);if(sc.needTense&&!(t==='tense'||t==='frenemy'))return null;
     }
     else if(pm==='nomfriend'){
       const pool=sc.replIsA?(c.repl?[c.repl]:[]):c.noms;P.A=wpick(pool.filter(inPeople),W2);if(!P.A)return null;
       const cand=people.filter(p=>p.id!==P.A.id&&!c.noms.some(n=>n.id===p.id));
-      P.B=wpick(cand,p=>W2(p)*(1+Math.max(0,socialScore(s,P.A,p))/25)**2*(tone(s,P.A,p)==='close'?3:1));
+      P.B=wpick(cand,p=>W2(p)*(1+Math.max(0,socialScore(s,P.A,p))/25)**2*(ft(P.A,p)==='close'?3:1));
     }
     else if(pm==='nomvoter'){
       P.A=wpick(c.noms.filter(inPeople),W2);if(!P.A)return null;
@@ -1392,7 +2567,7 @@
     }
     else if(pm==='hohsafe'){
       if(!c.hoh)return null;const bad=new Set([...c.hohNoms.map(h=>h.id),c.backdoorTarget?.id].filter(Boolean));
-      const cand=people.filter(p=>p.id!==c.hoh.id&&!bad.has(p.id)&&tone(s,c.hoh,p)==='close');if(!cand.length)return null;
+      const cand=people.filter(p=>p.id!==c.hoh.id&&!bad.has(p.id)&&ft(c.hoh,p)==='close');if(!cand.length)return null;
       P.A=c.hoh;P.B=wpick(cand,W2);
     }
     else if(pm==='nompair'){
@@ -1409,14 +2584,15 @@
       if(!cands.length)return null;const k=pick(cands);P.A=k.m;P.B=c.hoh;P.alliance=k.x.a;
     }
     else if(pm==='alliance'){
-      let pool=c.alliances.filter(x=>x.members.filter(inPeople).length>=3);
+      let pool=c.alliances.filter(x=>x.members.filter(inPeople).length>=(sc.size?sc.size[0]:3));
       if(sc.hohAlliance)pool=pool.filter(x=>x.members.some(m=>m.id===c.hoh?.id));
       const al=pool.length?wpick(pool,x=>(1+x.members.length)/(1+(U.alliance[x.a.id]||0))):null;if(!al)return null;
       let mem=al.members.filter(inPeople);
-      const take=Math.min(mem.length,chance(.5)?3:4);
+      const want=sc.size?sc.size[0]+Math.floor(Math.random()*(sc.size[1]-sc.size[0]+1)):(chance(.5)?3:4);
+      const take=Math.min(mem.length,want);
       if(sc.hohAlliance){const rest=shuffle(mem.filter(m=>m.id!==c.hoh.id)).slice(0,take-1);mem=[c.hoh,...rest];}
       else mem=shuffle(mem).sort((a,b)=>W2(b)-W2(a)).slice(0,take);
-      P.A=mem[0];P.B=mem[1];P.C=mem[2];P.D=mem[3];P.alliance=al.a;
+      mem.forEach((m,i)=>{P[ROLES[i]]=m;});P.list=mem;P.alliance=al.a;
     }
     else if(pm==='group'){
       let pool=people;if(sc.pp)pool=c.povPlayers.filter(inPeople);
@@ -1429,33 +2605,138 @@
         const grp=[wpick(pool,W2)];
         while(grp.length<n){
           const rest=pool.filter(p=>!grp.some(g=>g.id===p.id));
-          grp.push(wpick(rest,p=>W2(p)*(sc.groupTense?(grp.some(g=>tone(s,g,p)==='tense')?4:.7):(grp.every(g=>tone(s,g,p)!=='tense')?2:.3))));
+          grp.push(wpick(rest,p=>W2(p)*(sc.groupTense?(grp.some(g=>ft(g,p)==='tense')?4:.7):(grp.every(g=>ft(g,p)!=='tense')?2:.3))*(FRIENDLY_KINDS.has(sc.kind)&&grp.some(g=>peekBond(U,g,p).tension>=1.5)?.1:1)));
         }
-        if(sc.groupTense&&!grp.some((a,i)=>grp.some((b,j)=>j>i&&tone(s,a,b)==='tense')))return null;
+        if(sc.groupTense&&!grp.some((a,i)=>grp.some((b,j)=>j>i&&ft(a,b)==='tense')))return null;
         [P.A,P.B,P.C,P.D]=grp;
       }
     }
+    else if(pm==='crowd'){
+      // Bigger gatherings: 3 up to a dozen people, depending on the scene.
+      const [mn,mx]=sc.size;
+      if(people.length<mn)return null;
+      // Aim for the group size this slot was drawn for, as far as the scene's own range allows.
+      const k=c._cls,lo=k?Math.max(mn,k[2]):mn,hi=k?Math.min(mx,k[3]):mx;
+      const rlo=lo<=hi?lo:mn,rhi=lo<=hi?hi:mx;
+      const N=Math.min(people.length,rlo+Math.floor(Math.random()*(rhi-rlo+1)));
+      let anchor=null;
+      if(sc.anchor==='hoh')anchor=c.hoh&&byId(c.hoh.id);
+      else if(sc.anchor==='nom')anchor=wpick(c.noms.filter(inPeople),W2);
+      else if(sc.anchor==='pov')anchor=c.pov&&byId(c.pov.id);
+      else if(sc.anchor==='bday')anchor=people.find(p=>bioFor(s,p).bdayWeek===c.week);
+      else if(sc.anchor==='flirtX'){
+        // Friends teasing someone about a real, existing spark: only pairs the simulator already has chemistry for.
+        const fp=[];people.forEach(a=>people.forEach(b=>{if(a.id<b.id){const f=Math.max(flirtScore(s,a,b),romanceBoost(s,a,b)?75:0);if(f>=55&&peekBond(U,a,b).tension<1.5)fp.push([a,b,f]);}}));
+        if(!fp.length)return null;const pr=wpick(fp,x=>(W2(x[0])+W2(x[1]))*x[2]);
+        [anchor,P.X]=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
+      }
+      else if(sc.anchor==='threat'){const ps=people.slice().sort((a,b)=>threatOf(b)-threatOf(a)).slice(0,4);anchor=wpick(ps,W2);}
+      else anchor=wpick(people,W2);
+      if(!anchor)return null;
+      let grp=[anchor];
+      if(sc.groupTense){
+        const tp=[];people.forEach(a=>people.forEach(b=>{if(a.id<b.id&&(ft(a,b)==='tense'||peekBond(U,a,b).tension>=1.5))tp.push([a,b]);}));
+        if(!tp.length)return null;
+        const pr=pick(tp);grp=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
+      }
+      while(grp.length<N){
+        const rest=people.filter(p=>!grp.some(g=>g.id===p.id)&&!(P.X&&p.id===P.X.id));
+        if(!rest.length)break;
+        grp.push(wpick(rest,p=>{
+          let w=W2(p);
+          const bad=grp.some(g=>ft(g,p)==='tense'||peekBond(U,g,p).tension>=2);
+          if(sc.cluster)w*=(1+Math.max(0,socialScore(s,grp[0],p))/22)**2*(grp.every(g=>ft(g,p)!=='tense')?1.4:.2);
+          if(sc.groupTense)return w*(bad?3:1);
+          if(FRIENDLY_KINDS.has(sc.kind)&&bad)w*=.12;
+          return w;
+        }));
+      }
+      if(grp.length<mn)return null;
+      grp.slice(0,ROLES.length).forEach((m,i)=>{P[ROLES[i]]=m;});P.list=grp;
+    }
+    else if(pm==='deep'){
+      // Personal conversations that go one step deeper each time a pair talks (feed memory).
+      const lvl=sc.lvl||0,pairs=[];
+      people.forEach(a=>people.forEach(b=>{
+        if(a.id>=b.id)return;
+        const bd=peekBond(U,a,b),t=ft(a,b);
+        if(t==='tense'||bd.tension>=1.5||bd.depth<lvl)return;
+        const fr=((rel(s,a,b).friendship||50)+(rel(s,b,a).friendship||50))/2;
+        if(lvl===0&&(t==='close'||bd.depth>=1))return;
+        if(lvl===1&&!(fr>=38||bd.n>=1))return;
+        if(lvl===2&&!(t==='close'||(bd.n>=3&&fr>=45)))return;
+        if(lvl>=3&&!(t==='close'||(bd.n>=5&&fr>=55)))return;
+        pairs.push([a,b,bd]);
+      }));
+      if(!pairs.length)return null;
+      const pr=wpick(pairs,x=>W2(x[0])*W2(x[1])*(x[2].depth===lvl?3:(x[2].depth===lvl+1?.4:.12))/(1+1.2*(U.pairs[pairKey(x[0],x[1])]||0))*(lvl===0?1/(1+x[2].n*.3):1));
+      [P.A,P.B]=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
+    }
+    else if(pm==='thread'){
+      const ths=openThreads(U,c,sc.threadType).filter(t=>byId(t.a)&&byId(t.b)&&(!t.x||byId(t.x)));
+      if(!ths.length)return null;
+      const th=wpick(ths,t=>1+(c._abs-t.abs)/1440);
+      P.A=byId(th.a);P.B=byId(th.b);if(th.x)P.X=byId(th.x);P._thread=th;
+      if(sc.third){
+        const cand=people.filter(p=>p.id!==P.A.id&&p.id!==P.B.id&&(!P.X||p.id!==P.X.id)&&ft(P.A,p)!=='tense'&&peekBond(U,P.A,p).tension<1.2);
+        const t=wpick(cand,p=>W2(p)*(1+Math.max(0,socialScore(s,P.A,p))/25)**2);if(!t)return null;P.C=t;
+      }
+    }
+    else if(pm==='grown'||pm==='fell'){
+      const pairs=[];
+      Object.keys(U.bond).forEach(k=>{const bd=U.bond[k];const [i1,i2]=k.split('|');const a=byId(i1),b=byId(i2);if(!a||!b)return;
+        if(pm==='grown'&&bd.grew&&!bd.grewShown&&bd.tension<1)pairs.push([a,b,bd]);
+        if(pm==='fell'&&bd.fell&&!bd.fellShown&&bd.depth>=1&&bd.n>=3)pairs.push([a,b,bd]);});
+      if(!pairs.length)return null;
+      const pr=pick(pairs);[P.A,P.B]=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
+    }
+    else if(pm==='tension'){
+      const pairs=[];
+      Object.keys(U.bond).forEach(k=>{const bd=U.bond[k];if(bd.tension<(sc.minTension||1.2))return;const [i1,i2]=k.split('|');const a=byId(i1),b=byId(i2);if(a&&b)pairs.push([a,b,bd]);});
+      if(!pairs.length)return null;
+      const pr=wpick(pairs,x=>W2(x[0])*W2(x[1])*(1+x[2].tension));
+      [P.A,P.B]=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
+      if(sc.third){
+        const cand=people.filter(p=>p.id!==P.A.id&&p.id!==P.B.id&&ft(P.A,p)!=='tense'&&peekBond(U,P.A,p).tension<1.2);
+        const t=wpick(cand,p=>W2(p)*(1+Math.max(0,socialScore(s,P.A,p))/25)**2);if(!t)return null;P.C=t;
+      }
+    }
     else if(pm==='flirt'){
-      const pairs=[];people.forEach((a,i)=>people.forEach((b,j)=>{if(j>i){const f=Math.max(flirtScore(s,a,b),romanceBoost(s,a,b)?75:0);if(f>=55)pairs.push([a,b,f]);}}));
+      const pairs=[];
+      const fmin=sc.flirtMin||0,fmax=sc.flirtMax==null?99:sc.flirtMax;
+      people.forEach((a,i)=>people.forEach((b,j)=>{if(j>i){
+        const f=Math.max(flirtScore(s,a,b),romanceBoost(s,a,b)?75:0);if(f<55)return;
+        const bd=peekBond(U,a,b);if(bd.flirt<fmin||bd.flirt>fmax||bd.tension>=1.5)return;
+        if(sc.needDepth&&bd.depth<sc.needDepth)return;
+        pairs.push([a,b,f]);}}));
       if(!pairs.length)return null;
       const pr=wpick(pairs,x=>(W2(x[0])+W2(x[1]))*(x[2]/50)/(1+(U.pairs[pairKey(x[0],x[1])]||0)));
       [P.A,P.B]=chance(.5)?[pr[0],pr[1]]:[pr[1],pr[0]];
     }
     else{
       const tones=modeTone(pm);const pairs=[];
-      people.forEach(a=>people.forEach(b=>{if(a.id!==b.id){if(sc.pairInterest&&!personaFor(s,a).interests.length)return;if(!tones||tones.includes(tone(s,a,b)))pairs.push([a,b]);}}));
+      people.forEach(a=>people.forEach(b=>{if(a.id!==b.id){if(sc.pairInterest&&!personaFor(s,a).interests.length)return;if(!tones||tones.includes(ft(a,b)))pairs.push([a,b]);}}));
       if(!pairs.length)return null;
-      const pr=wpick(pairs,x=>W2(x[0])*W2(x[1])/(1+1.2*(U.pairs[pairKey(x[0],x[1])]||0))*(pm==='close'?1+Math.max(0,socialScore(s,x[0],x[1]))/40:1));
+      const pr=wpick(pairs,x=>W2(x[0])*W2(x[1])/(1+1.2*(U.pairs[pairKey(x[0],x[1])]||0))*(pm==='close'?1+Math.max(0,socialScore(s,x[0],x[1]))/40:1)*tw(x[0],x[1]));
       P.A=pr[0];P.B=pr[1];
     }
     if(!P.A)return null;
-    if(pm!=='solo'&&pm!=='group'&&pm!=='alliance'&&!P.B)return null;
-    if(sc.x){
-      const rest=people.filter(p=>![P.A,P.B,P.C,P.D].filter(Boolean).some(q=>q.id===p.id));
+    if(pm!=='solo'&&pm!=='group'&&pm!=='alliance'&&pm!=='crowd'&&!P.B)return null;
+    if(sc.x&&!P.X){
+      const used=ROLES.map(r=>P[r]).filter(Boolean);
+      const rest=people.filter(p=>!used.some(q=>q.id===p.id)&&!(P.list||[]).some(q=>q.id===p.id));
       if(!rest.length)return null;
-      const sorted=rest.slice().sort((a,b)=>socialScore(s,P.A,a)-socialScore(s,P.A,b));
-      P.X=sc.x==='liked'?pick(sorted.slice(-3)):pick(sorted.slice(0,3));
+      if(sc.x==='threat'){
+        const top=rest.slice().sort((a,b)=>threatOf(b)-threatOf(a)).slice(0,4);
+        P.X=wpick(top,W2);const top2=top.filter(p=>p.id!==P.X.id);if(sc.y)P.Y=pick(top2.length?top2:rest.filter(p=>p.id!==P.X.id));
+        if(sc.y&&!P.Y)return null;
+      }else{
+        const sorted=rest.slice().sort((a,b)=>socialScore(s,P.A,a)-socialScore(s,P.A,b));
+        P.X=sc.x==='liked'?pick(sorted.slice(-3)):pick(sorted.slice(0,3));
+        if(sc.y){const o=rest.filter(p=>p.id!==P.X.id);P.Y=pick(o);if(!P.Y)return null;}
+      }
     }
+    if(!P.list)P.list=ROLES.map(r=>P[r]).filter(Boolean);
     return P;
   }
   function extraTokens(c,sc,P){
@@ -1464,96 +2745,222 @@
     if(sc.id.indexOf('campaign-vote')===0&&c.hoh&&P.B.id===c.hoh.id)return null;
     return {};
   }
-  function runScene(c,sc,P,extra){
-    const tok=Object.assign(sceneTokens(c,P),extra||{});
-    if(sc.pairInterest){tok.interest=pick(personaFor(c.s,P.A).interests);}
-    const tp=topicsFrom(c.s);if(tp.length)tok.topic=pick(tp);
-    const tn=P.B?tone(c.s,P.A,P.B):'neutral';
-    const raw=typeof sc.lines==='function'?sc.lines(c,P,tn):sc.lines;
-    const out=[];let idx=0;
-    const used=c._U?c._U.alt:{};
-    // Variants are written as matching sets, so one variant number is used for the whole scene
-    // (this keeps every reply answering the line before it). The least-used set is preferred.
+
+  /* ---------- everyone else in the room ---------- */
+  // People who are present but not the main voices react the way people do in a crowd.
+  const CHORUS={
+    light:['Ha! Stop, I can\'t breathe.','Oh my god.','Wait, what happened? I missed it.','Okay, that\'s actually hilarious.','Do it again.','I love this house right now.','I knew it.','That\'s so true, though.','No way. No way.','You\'re ridiculous.','Honestly, same.','Okay, I\'m in. Deal me in.','Somebody write that down.','This is the best part of my day.','Can I join? I\'m so bored.','I\'m dead. I\'m actually dead.'],
+    drama:['Okay, let\'s all calm down.','Can we not do this out here?','Wow.','I\'m just going to sit here quietly.','That\'s not what I heard.','Everybody can hear you two.','Hold on. Hold on. Let them talk.','I\'m not getting involved in this.','This is so uncomfortable.','Somebody say something helpful.'],
+    strategy:['That makes sense.','I\'m not sure about that.','Hold on, say that again.','Okay, but who\'s actually in?','I\'m with you.','I\'d need to think about it.','That\'s risky.','I trust that.','What if it goes wrong?','Fair point.']
+  };
+  function chorusInsert(out,extras,kind,used){
+    const bank=CHORUS[kind==='drama'?'drama':(kind==='strategy'||kind==='alliance')?'strategy':'light'];
+    const taken=new Set();
+    shuffle(extras).forEach(p=>{
+      const pool=bank.filter(t=>!taken.has(t)).sort((x,y)=>((used[x]||0)-(used[y]||0))||(Math.random()-.5));
+      const t=pool[0];if(!t)return;taken.add(t);used[t]=(used[t]||0)+1;
+      const at=Math.min(out.length,2+Math.floor(Math.random()*Math.max(1,out.length-2)));
+      out.splice(at,0,{speaker:nick(p),speakerId:p.id,text:t,who:p});
+    });
+  }
+  function audienceFor(c,P,sc,n,U){
+    const ex=excludedIds(c,sc);
+    const here=new Set([P.A,P.B].filter(Boolean).map(p=>p.id));
+    const cand=c.active.filter(p=>!here.has(p.id)&&!ex.has(p.id));
+    const picked=[];
+    for(let i=0;i<n&&cand.length;i++){
+      const pk=wpick(cand.filter(p=>!picked.includes(p)),p=>{
+        let w=weightOf(p,U)*(1+Math.max(0,socialScore(c.s,P.A,p)+socialScore(c.s,P.B,p))/60);
+        if(peekBond(U,P.A,p).tension>=1.5||peekBond(U,P.B,p).tension>=1.5||ftone(U,P.A,p)==='tense'||ftone(U,P.B,p)==='tense')w*=.12;
+        return w;
+      });
+      if(pk)picked.push(pk);
+    }
+    return picked;
+  }
+
+  /* ---------- turning a scene script into lines ---------- */
+  function expandLines(c,sc,P,tok,used){
+    const raw=typeof sc.lines==='function'?sc.lines(c,P,P.B?ftone(c._U,P.A,P.B):'neutral'):sc.lines;
     const built=raw.map(([role,str])=>({role,alts:str.split(' // ').map(a=>fill(a,tok))}));
     const maxV=Math.max(1,...built.map(b=>b.alts.length));
+    // Variants are written as matching sets, so one variant number is used for the whole scene
+    // (this keeps every reply answering the line before it). The least-used set is preferred.
     let vi=0,bestScore=Infinity;
     for(const v of shuffle([...Array(maxV).keys()])){
       const sc2=built.reduce((n,b)=>n+(used[b.alts[v]||b.alts[0]]||0),0);
       if(sc2<bestScore){bestScore=sc2;vi=v;}
     }
+    const list=P.list||[];
+    const explicit=built.filter(b=>b.role!=='*').reduce((m,b)=>Math.max(m,ROLES.indexOf(b.role)+1),0);
+    const extras=list.slice(explicit);let ei=0;
+    const out=[];
     built.forEach(b=>{
-      const who=P[b.role];if(!who)return;
+      let who=null;
+      if(b.role==='*'){if(!extras.length)return;who=extras[ei%extras.length];ei++;}
+      else who=P[b.role];
+      if(!who)return;
       let text=b.alts[vi]!=null?b.alts[vi]:b.alts[0];
       if(text==null)text=b.alts.find(a=>a!=null);
       if(text==null)return;
       used[text]=(used[text]||0)+1;
-      out.push({speaker:nick(who),speakerId:who.id,text:flavor(c.s,who,text,idx)});idx++;
+      out.push({speaker:nick(who),speakerId:who.id,text,who});
     });
-    if(P.B&&!P.C&&OPEN_OK.has(sc.kind)&&sc.pair!=='solo'){
-      const rot=bank=>{const b=bank.slice().sort((x,y)=>((used[x[0][1]]||0)-(used[y[0][1]]||0))||(Math.random()-.5))[0];used[b[0][1]]=(used[b[0][1]]||0)+1;return b;};
-      const pre=chance(.22)?rot(OPENERS):null,post=chance(.18)?rot(CLOSERS):null;
-      if(pre&&!/^Hey[,.]/.test(out[0]?.text||''))out.unshift(...pre.map(([r,t])=>({speaker:nick(P[r]),speakerId:P[r].id,text:t})));
-      if(post)out.push(...post.map(([r,t])=>({speaker:nick(P[r]),speakerId:P[r].id,text:t})));
+    // Anyone in the room who has not spoken yet gets a reaction, so a crowd of ten really is ten voices.
+    if(extras.length){const spoke=new Set(out.map(l=>l.speakerId));const quiet=extras.filter(p=>!spoke.has(p.id));if(quiet.length)chorusInsert(out,quiet,sc.kind,used);}
+    return out;
+  }
+  const TRANS={
+    strategy:['Can I ask you something about the game?','Okay, real question. Where is your head at this week?','Switching gears, but what are you hearing today?','I hate to ruin a nice moment with game talk, but I need your read on something.'],
+    emotional:['Can I tell you something that has nothing to do with the game?','Random, but I\'ve been thinking about this for days.','Okay, you got a minute? A real one?'],
+    drama:['Okay, I\'ve been trying not to bring this up.','There\'s something I need to say and it\'s going to be awkward.'],
+    gossip:['Totally different subject, but can I vent for a second?','Okay, since we\'re being honest in here.'],
+    social:['Okay, enough of that. Please talk about something normal.','Can we talk about literally anything else for a minute?'],
+    fun:['Okay, enough of that. Help me think of something fun to do.','Please, I need to laugh about something.']
+  };
+  const CHAIN_PAIRS=new Set(['any','close','neutral','frenemy']);
+  const FIRST_MODES=new Set(['any','close','neutral','frenemy','nomvoter','nomfriend','hoh','hohsafe']);
+  const CHAIN_KINDS=new Set(['social','fun','gossip','strategy','emotional','drama']);
+  function chainOK(c,s2,a,b,U){
+    if(s2.chain===false||!CHAIN_KINDS.has(s2.kind)||!CHAIN_PAIRS.has(s2.pair))return false;
+    if(s2.loc.length<2||s2.loc.some(l=>/HOH Room|Diary|Gym/.test(l)))return false;
+    if(!ready(c,s2))return false;
+    if(c._W&&c._W.dayUsed&&c._W.dayUsed[s2.id])return false;
+    if(c._W&&(c._W.used[s2.id]||0)>=2)return false;
+    const ex=excludedIds(c,s2);if(ex.has(a.id)||ex.has(b.id))return false;
+    const t=ftone(U,a,b);
+    if(s2.pair==='close'&&t!=='close')return false;
+    if(s2.pair==='frenemy'&&!(t==='frenemy'||t==='tense'))return false;
+    if(s2.pair==='neutral'&&!(t==='neutral'||t==='frenemy'))return false;
+    if(FRIENDLY_KINDS.has(s2.kind)&&peekBond(U,a,b).tension>=1.5)return false;
+    if(s2.pairInterest)return false;
+    return true;
+  }
+  function runScene(c,sc,P,extra,opts){
+    const U=c._U;
+    const tok=Object.assign(sceneTokens(c,P),extra||{});
+    if(sc.pairInterest){tok.interest=pick(personaFor(c.s,P.A).interests);}
+    const tp=topicsFrom(c.s);if(tp.length)tok.topic=pick(tp);
+    const used=U?U.alt:{};
+    let out=expandLines(c,sc,P,tok,used);
+    const chained=[];
+    const small=!P.list||P.list.length===2;
+    if(small&&P.B&&!P.C&&FIRST_MODES.has(sc.pair)&&CHAIN_KINDS.has(sc.kind)&&(!opts||opts.chain!==false)){
+      // Real conversations wander: a second (sometimes third) topic between the same two people.
+      let want=chance(.85)?(chance(.5)?(chance(.3)?3:2):1):0,guard=0,last=sc;
+      while(want>0&&guard++<4){
+        const cands=SCENES.filter(s2=>s2.family!==last.family&&!chained.some(x=>x.family===s2.family)&&chainOK(c,s2,P.A,P.B,U));
+        if(!cands.length)break;
+        const s2=wpick(cands,x=>1/(1+(U.scene[x.id]||0)*.6)*(x.kind!==last.kind?1.6:.7));
+        const [a2,b2]=chance(.5)?[P.A,P.B]:[P.B,P.A];
+        const P2={A:a2,B:b2,list:[a2,b2]};
+        if(s2.x){
+          const rest=c.active.filter(p=>p.id!==a2.id&&p.id!==b2.id&&!excludedIds(c,s2).has(p.id));
+          if(!rest.length){guard++;continue;}
+          const sorted=rest.slice().sort((a,b)=>socialScore(c.s,a2,a)-socialScore(c.s,a2,b));
+          P2.X=s2.x==='liked'?pick(sorted.slice(-3)):pick(sorted.slice(0,3));
+          if(s2.y)P2.Y=pick(rest.filter(p=>p.id!==P2.X.id));
+        }
+        const ex2=extraTokens(c,s2,P2);if(!ex2){guard++;continue;}
+        const tok2=Object.assign(sceneTokens(c,P2),ex2);const tp2=topicsFrom(c.s);if(tp2.length)tok2.topic=pick(tp2);
+        const seg=expandLines(c,s2,P2,tok2,used);
+        if(seg.length<4){guard++;continue;}
+        // A bridge line makes the change of subject sound like a person, not a list.
+        const bridge=pick(TRANS[s2.kind]||TRANS.social);
+        if(bridge&&seg[0])seg.unshift({speaker:seg[0].speaker,speakerId:seg[0].speakerId,text:bridge,who:seg[0].who});
+        out=out.concat(seg);chained.push(s2);last=s2;want--;
+        if(out.length>=34)break;
+      }
     }
-    const minLines=sc.pair==='solo'?2:5;
+    let aud=0;
+    const pubKinds=new Set(['social','fun']);
+    const allPublic=[sc,...chained].every(x=>pubKinds.has(x.kind)||(x.kind==='drama'&&x.pair!=='tense'&&chance(.5)));
+    if(small&&P.B&&!P.C&&sc.pair!=='solo'&&!sc.noAudience&&allPublic&&sc.loc.every(l=>!/HOH Room|Diary|Bathroom|Storage/.test(l))&&chance(sc.kind==='drama'?.25:.42)){
+      const n=wpick([1,2,3,4,5],k=>[.28,.27,.22,.15,.08][k-1]);
+      const people=audienceFor(c,P,sc,n,U);
+      if(people.length){chorusInsert(out,people,sc.kind==='drama'?'drama':'fun',used);aud=people.length;}
+    }
+    if(P.B&&small&&!aud&&!chained.length&&!P.C&&OPEN_OK.has(sc.kind)&&sc.pair!=='solo'&&!sc.noOpen){
+      const rot=bank=>{const b=bank.slice().sort((x,y)=>((used[x[0][1]]||0)-(used[y[0][1]]||0))||(Math.random()-.5))[0];used[b[0][1]]=(used[b[0][1]]||0)+1;return b;};
+      const pre=chance(.22)?rot(OPENERS):null;
+      if(pre&&!/^Hey[,.]/.test(out[0]?.text||''))out.unshift(...pre.map(([r,t])=>({speaker:nick(P[r]),speakerId:P[r].id,text:t,who:P[r]})));
+    }
+    if(P.B&&small&&!aud&&!P.C&&OPEN_OK.has(sc.kind)&&sc.pair!=='solo'&&!sc.noOpen&&chance(.18)){
+      const rot=bank=>{const b=bank.slice().sort((x,y)=>((used[x[0][1]]||0)-(used[y[0][1]]||0))||(Math.random()-.5))[0];used[b[0][1]]=(used[b[0][1]]||0)+1;return b;};
+      out.push(...rot(CLOSERS).map(([r,t])=>({speaker:nick(P[r]),speakerId:P[r].id,text:t,who:P[r]})));
+    }
+    // Run text through each speaker's personality (once per line).
+    out=out.map((l,i)=>Object.assign({},l,{text:flavor(c.s,l.who,l.text,i,sc.kind)}));
+    const minLines=sc.minLines||(sc.pair==='solo'?2:5);
     if(out.length<minLines)return null;
-    return {lines:out,loc:pick(sc.loc)};
+    // Only people who actually speak are listed as being in the scene.
+    const seen=new Set(),speakers=[];out.forEach(l=>{if(!seen.has(l.speakerId)){seen.add(l.speakerId);speakers.push(l.who);}});
+    P.list=speakers;
+    return {lines:out.map(({speaker,speakerId,text})=>({speaker,speakerId,text})),loc:pick(sc.loc),tok,chained};
   }
   function trimRepeats(lines){
     const seen=new Set();return lines.filter(l=>{const k=l.speakerId+'|'+l.text;if(seen.has(k))return false;seen.add(k);return true;});
   }
 
   /* ---------- the daily schedule (BBT) ---------- */
-  const W0={social:3,fun:2,gossip:2,strategy:2,emotional:1.2,alliance:1,flirt:1,cam:1.5,drama:1,react:0};
+  const W0={social:3,fun:2,gossip:2,strategy:2,emotional:1.7,alliance:1,flirt:1.5,cam:.8,drama:1,personal:4.8,react:0};
   const DAYCFG={
-    'Thursday':{start:T(17,10),end:T(23,55),n:[10,13],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.2,alliance:1.2,flirt:1,cam:1.5,drama:.7},
+    'Thursday':{start:T(17,10),end:T(23,55),n:[15,18],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.7,alliance:1.2,flirt:1.5,cam:.8,drama:.7,personal:5.2},
       fixed:[[T(17,12),['hoh-celebrates']],[T(17,48),['prev-evict-react']],[T(18,25),['new-hoh-reaction']],[T(19,5),['entry-newbie','returnee-back']],[T(19,50),['bracelet-chat','hex-aftermath']],[T(20,10),['vote-confront','vote-thanks']],[T(20,40),['returnee-cam','firstpress-cam']],[T(21,40),['hoh-safe-friend']],[T(22,30),['alliance-hoh']],[T(23,25),['hoh-cam-pre']]]},
-    'Friday':{start:T(8,30),end:T(23,50),n:[12,15],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:2,alliance:1.2,fun:1,flirt:1},
+    'Friday':{start:T(8,30),end:T(23,50),n:[18,22],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:1.1,alliance:1.2,fun:1,flirt:1.5,personal:3.8},
       fixed:[[T(9,0),['hoh-room-plan']],[T(9,12),['den-cam']],[T(9,30),['curse-cam']],[T(9,42),['tree-cam']],[T(9,55),['pre-noms-worry']],[T(11,55),['temp-react']],[T(12,0),['cam-temp']],[T(12,15),['noms-speculate']],[T(14,25),['hoh-explains','nominee-blowup']],[T(14,55),['nominee-reacts']],[T(15,30),['cam-hoh-post']],[T(16,0),['cam-nominee']],[T(16,55),['self-evict-react']],[T(17,50),['repl-reacts']],[T(18,25),['veto-pre']],[T(19,10),['nominees-together']],[T(20,0),['alliance-protect']],[T(20,45),['alliance-hoh-friction']]],
       downs:[[T(9,50),T(11,45),'Temptation Competition','tempcomp'],[T(12,50),T(14,10),'Nomination Ceremony']]},
-    'Saturday':{start:T(8,40),end:T(23,45),n:[11,14],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:1.5,alliance:1,flirt:1,drama:1},
+    'Saturday':{start:T(8,40),end:T(23,45),n:[15,19],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:.8,alliance:1,flirt:1.5,drama:1,personal:5.2},
       fixed:[[T(9,0),['veto-day-morning']],[T(10,30),['veto-pre']],[T(13,30),['veto-day-ready']],[T(18,20),['pov-cam']],[T(18,55),['nominee-asks-pov']],[T(20,10),['pov-hoh-negotiate']]],
       downs:[[T(14,15),T(17,40),'Power of Veto Competition','pov']]},
-    'Sunday':{start:T(9,0),end:T(23,45),n:[11,14],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:1.5,cam:1.5,flirt:1,fun:1.5},
+    'Sunday':{start:T(9,0),end:T(23,45),n:[15,19],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1.5,personal:5.7},
       fixed:[[T(10,0),['nominee-asks-pov']],[T(12,30),['pov-hoh-negotiate']],[T(15,0),['pov-cam']],[T(17,45),['campaign-early']],[T(19,30),['alliance-meet']],[T(21,0),['nominees-together']]]},
-    'Monday':{start:T(8,45),end:T(23,40),n:[12,15],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:1.5,flirt:1,fun:1},
+    'Monday':{start:T(8,45),end:T(23,40),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(9,10),['nominee-asks-pov']],[T(10,45),['pov-cam']],[T(13,35),['post-ceremony']],[T(14,20),['repl-reacts']],[T(16,0),['campaign-early']],[T(19,30),['alliance-meet']]],
       downs:[[T(12,0),T(13,5),'Veto Ceremony']]},
-    'Tuesday':{start:T(9,0),end:T(23,30),n:[11,14],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:1.5,flirt:1,fun:1},
+    'Tuesday':{start:T(9,0),end:T(23,30),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(10,30),['campaign-vote']],[T(14,0),['vote-count']],[T(17,30),['campaign-vote']],[T(20,0),['alliance-meet']]]},
-    'Wednesday':{start:T(8,55),end:T(23,35),n:[11,14],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:1.5,cam:1.5,flirt:1,fun:1},
+    'Wednesday':{start:T(8,55),end:T(23,35),n:[15,19],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(10,0),['campaign-vote']],[T(13,30),['vote-count']],[T(16,0),['vote-intent']],[T(19,0),['campaign-vote']]]},
-    'Thursday-pre-eviction':{start:T(8,30),end:T(14,40),n:[7,9],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:2,alliance:1.5,drama:1,flirt:.6,fun:1},
+    'Thursday-pre-eviction':{start:T(8,30),end:T(14,40),n:[10,13],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:1.1,alliance:1.5,drama:1,flirt:1,fun:1,personal:3.4},
       fixed:[[T(9,10),['campaign-vote']],[T(10,30),['vote-intent']],[T(11,0),['cam-eviction-nerves']],[T(11,40),['hex-cam']],[T(12,20),['vote-count']]],
       downs:[[T(14,50),T(15,40),'Live Eviction']]}
   };
   function inDown(cfg,m){return (cfg.downs||[]).some(d=>m>=d[0]-4&&m<=d[1]+2);}
   const kindOut=sc=>sc.kind==='cam'?'cam-talk':sc.kind;
   const CAP3=['campaign-vote','nominee-asks-pov','pov-cam','vote-count','vote-intent','campaign-early','alliance-meet','nominee-reacts','hoh-explains'];
+  // How many people are in a feed entry: a real mix of private talks, small groups and whole-house moments.
+  const SIZE_CLASSES=[[2,.06,2,2],[3,.24,3,4],[5,.36,5,7],[8,.34,8,13]];
+  const PAIR_FIXED_SHARE_GROUP=.65;
+  const overlaps=(sc,cls)=>{const [a,b]=sizeOf(sc);return a<=cls[3]&&b>=cls[2];};
+  function drawClass(c,noPair){const ok=SIZE_CLASSES.filter(k=>k[2]<=c.count&&!(noPair&&k[2]<3));return wpick(ok,k=>k[1]);}
 
   function placeScene(c,candidates,U,W){
     const pool=candidates.filter(sc=>ready(c,sc)&&!(W.dayUsed&&W.dayUsed[sc.id])&&(W.used[sc.id]||0)<(CAP3.includes(sc.family)?3:2));
     const order=[];let rest=pool.slice();
-    while(rest.length){const sc=wpick(rest,x=>1/(1+(U.scene[x.id]||0)*.6+(W.used[x.id]||0)*3));order.push(sc);rest=rest.filter(x=>x!==sc);}
+    while(rest.length){const sc=wpick(rest,x=>1/Math.pow(1+(U.fam[x.family]||0)*.55,1.5)/(1+(W.used[x.id]||0)*3));order.push(sc);rest=rest.filter(x=>x!==sc);}
     for(const sc of order){
       for(let k=0;k<5;k++){
         const P=choose(c,sc,U);if(!P)continue;
         const extra=extraTokens(c,sc,P);if(!extra)continue;
         const r=runScene(c,sc,P,extra);if(!r)continue;
-        return {sc,P,r};
+        return {sc,P,r,thread:P._thread||null};
       }
     }
     return null;
   }
-  function recordUse(U,W,hit){
-    const {sc,P}=hit;U.scene[sc.id]=(U.scene[sc.id]||0)+1;W.used[sc.id]=(W.used[sc.id]||0)+1;W.dayUsed[sc.id]=1;
-    const ppl=[P.A,P.B,P.C,P.D].filter(Boolean);
+  function recordUse(U,W,c,hit){
+    const {sc,P}=hit;
+    [sc,...((hit.r&&hit.r.chained)||[])].forEach(x=>{U.scene[x.id]=(U.scene[x.id]||0)+1;U.fam[x.family]=(U.fam[x.family]||0)+1;W.used[x.id]=(W.used[x.id]||0)+1;W.dayUsed[x.id]=1;});
+    const ppl=P.list||[];
     ppl.forEach(p=>{U.app[p.id]=(U.app[p.id]||0)+1;U.total[p.id]=(U.total[p.id]||0)+1;});
-    if(P.A&&P.B)U.pairs[pairKey(P.A,P.B)]=(U.pairs[pairKey(P.A,P.B)]||0)+1;
+    if(ppl.length===2)U.pairs[pairKey(ppl[0],ppl[1])]=(U.pairs[pairKey(ppl[0],ppl[1])]||0)+1;
+    else if(P.A&&P.B)U.pairs[pairKey(P.A,P.B)]=(U.pairs[pairKey(P.A,P.B)]||0)+1;
     if(P.alliance)U.alliance[P.alliance.id]=(U.alliance[P.alliance.id]||0)+1;
+    noteScene(U,c,hit);
   }
   function itemFrom(minute,hit){
-    const ppl=[hit.P.A,hit.P.B,hit.P.C,hit.P.D].filter(Boolean);
+    const ppl=hit.P.list||[];
     const lines=trimRepeats(hit.r.lines);
     const loc=hit.sc.kind==='cam'?`${hit.r.loc} — Cam talk`:hit.r.loc;
     return {time:timeLabel(minute),minute,text:lines.map(l=>`${l.speaker}: ${l.text}`).join(' '),participants:ppl.map(p=>p.id),kind:kindOut(hit.sc),location:loc,dialogue:lines.map(l=>({speaker:l.speaker,speakerId:l.speakerId,text:l.text}))};
@@ -1562,7 +2969,8 @@
 
   function generateDay(s,W,anchor,day,U,wants){
     const cfg=DAYCFG[day];if(!cfg)return [];
-    const items=[],mk=m=>{const c=makeCtx(s,W,anchor,day,m);c._U=U;return c;};
+    newDay(U);
+    const items=[],mk=m=>{const c=makeCtx(s,W,anchor,day,m);c._U=U;c._W=W;c._abs=U.dayN*1440+m;return c;};
     U.app={};W.dayUsed={};
     // Feed-down cards: competitions and ceremonies pull the feeds, as on the real feeds.
     (cfg.downs||[]).forEach(d=>{
@@ -1574,39 +2982,61 @@
       if(d[2]!=='Live Eviction')items.push(marker(d[1],'FEEDS BACK UP',ppl));
     });
     const usedMin=new Set(items.map(i=>i.minute));
-    let prevCats=[];
-    const put=(minute,hit)=>{items.push(itemFrom(minute,hit));recordUse(U,W,hit);usedMin.add(minute);};
-    // Story beats that depend on this week's real events.
+    // Plan the whole day first, then play it in clock order so every conversation can build on the earlier ones.
+    const slots=[];
     cfg.fixed.forEach(([m,ids])=>{
-      if(inDown(cfg,m)||chance(.12))return;
-      const c=mk(m);
-      for(const id of ids){
-        const fam=SCENES.filter(x=>x.family===id);if(!fam.length)continue;
-        const hit=placeScene(c,fam,U,W);
-        if(hit){put(m+Math.floor(Math.random()*9)-4,hit);break;}
-      }
+      if(inDown(cfg,m)||chance(.22))return;
+      const minute=m+Math.floor(Math.random()*9)-4;slots.push({minute,ids});usedMin.add(minute);
     });
-    // Fill the rest of the day with a mix of everyday scenes.
+    const reserved=new Set(cfg.fixed.flatMap(x=>x[1]));
     const target=cfg.n[0]+Math.floor(Math.random()*(cfg.n[1]-cfg.n[0]+1))+(mk(cfg.start).count>=12?1:0);
+    let guard=0;
+    while(slots.length<target&&guard++<300){
+      const minute=cfg.start+Math.floor(Math.random()*(cfg.end-cfg.start));
+      if(inDown(cfg,minute)||[...usedMin].some(m=>Math.abs(m-minute)<12))continue;
+      if(wants.lateNight&&minute<T(22)&&chance(.3))continue;
+      slots.push({minute,fill:true});usedMin.add(minute);
+    }
+    slots.sort((a,b)=>a.minute-b.minute);
     const w=Object.assign({},W0,cfg.w);
     if(wants.strategy)w.strategy*=1.6;
-    if(wants.casual){w.social*=1.6;w.fun*=1.4;w.emotional*=1.3;}
+    if(wants.casual){w.social*=1.6;w.fun*=1.4;w.emotional*=1.3;w.personal*=1.5;}
     if(wants.drama){w.drama*=2;w.gossip*=1.4;}
     if(wants.campaign&&['Sunday','Monday','Tuesday','Wednesday','Thursday-pre-eviction'].includes(day))w.strategy*=1.4;
-    let guard=0;
-    while(items.filter(i=>i.kind!=='feed-break').length<target&&guard++<120){
-      const minute=cfg.start+Math.floor(Math.random()*(cfg.end-cfg.start));
-      if(inDown(cfg,minute)||[...usedMin].some(m=>Math.abs(m-minute)<14))continue;
-      if(wants.lateNight&&minute<T(22)&&chance(.3))continue;
-      const c=mk(minute);
+    let prevCats=[];
+    const put=(minute,hit,c)=>{items.push(itemFrom(minute,hit));recordUse(U,W,c,hit);};
+    const fillSlot=(minute,c,noPair)=>{
+      const cls=drawClass(c,noPair);c._cls=cls;
       const cats=Object.keys(w).filter(k=>w[k]>0&&!(prevCats.length>=2&&prevCats[0]===k&&prevCats[1]===k));
       const order=[];let rest=cats.slice();
-      while(rest.length){const k=wpick(rest,x=>w[x]*(late(c)&&x==='emotional'?1.6:1));order.push(k);rest=rest.filter(x=>x!==k);}
-      let hit=null;
-      for(const k of order){hit=placeScene(c,SCENES.filter(x=>x.kind===k),U,W);if(hit)break;}
-      if(!hit)continue;
-      put(minute,hit);prevCats=[hit.sc.kind,...prevCats].slice(0,2);
-    }
+      const supply={};
+      SCENES.forEach(x=>{if(!reserved.has(x.family)&&(x.kind==='cam'||overlaps(x,cls))&&!W.dayUsed[x.id]&&ready(c,x))supply[x.kind]=(supply[x.kind]||0)+1;});
+      while(rest.length){const k=wpick(rest,x=>w[x]*Math.min(1,(supply[x]||0)/6)*(late(c)&&(x==='emotional'||x==='personal')?1.6:1)+1e-4);order.push(k);rest=rest.filter(x=>x!==k);}
+      for(const filterSize of [true,false]){
+        for(const k of order){
+          const pool=SCENES.filter(x=>x.kind===k&&!reserved.has(x.family)&&(!filterSize||k==='cam'||overlaps(x,cls)));
+          const hit=placeScene(c,pool,U,W);
+          if(hit){put(minute,hit,c);prevCats=[hit.sc.kind,...prevCats].slice(0,2);return true;}
+        }
+      }
+      return false;
+    };
+    slots.forEach(sl=>{
+      const c=mk(sl.minute);
+      if(!sl.fill){
+        // Many scheduled beats (campaigns, counts) play as group conversations instead of always being one-on-ones.
+        if(chance(PAIR_FIXED_SHARE_GROUP)&&fillSlot(sl.minute,c,true))return;
+        let done=false;
+        for(const id of sl.ids){
+          const fam=SCENES.filter(x=>x.family===id);if(!fam.length)continue;
+          const hit=placeScene(c,fam,U,W);
+          if(hit){put(sl.minute,hit,c);done=true;break;}
+        }
+        if(!done&&sl.ids.some(id=>SCENES.some(x=>x.family===id&&ready(c,x))))fillSlot(sl.minute,c);
+        return;
+      }
+      fillSlot(sl.minute,c);
+    });
     return items.filter(it=>!/[{}]|undefined|\bnull\b/.test(it.text)).sort((a,b)=>a.minute-b.minute);
   }
 
@@ -1621,7 +3051,7 @@
     if(!s?.season?.liveFeedsEnabled){s.liveFeeds={enabled:false,version:2};return s;}
     if(!Array.isArray(s.history)||s.history.some(e=>e.type==='live-feed-day'))return s;
     const original=s.history.slice(),out=[];
-    const U={scene:{},total:{},pairs:{},alliance:{},app:{},alt:{}};
+    const U={s,fam:{},scene:{},total:{},pairs:{},alliance:{},app:{},alt:{},bond:{},threads:[],dayN:0};
     const wants=feedWants(s);
     const weeks=[...new Set(original.map(e=>e.week).filter(w=>typeof w==='number'&&w>=1))].sort((a,b)=>a-b);
     const opening=original.filter(e=>e.week===0),finale=original.filter(e=>e.week==='Final');
@@ -1650,7 +3080,8 @@
     finale.forEach(e=>out.push(e));
     s.history=out;
     s.history.forEach((e,i)=>e.id=i+1);
-    s.liveFeeds={enabled:true,weekModel:'Thursday-to-Thursday',timezone:'BBT',dailyPageMode:true,version:2};
+    const relationshipChanges=applyFeedback(s,U);
+    s.liveFeeds={enabled:true,weekModel:'Thursday-to-Thursday',timezone:'BBT',dailyPageMode:true,version:2,relationshipsApplied:true,relationshipChanges};
     return s;
   };
   window.LiveFeeds=LiveFeeds;

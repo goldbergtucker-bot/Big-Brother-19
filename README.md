@@ -1,4 +1,4 @@
-[README.md](https://github.com/user-attachments/files/35900224/README.md)
+[README.md](https://github.com/user-attachments/files/35900569/README.md)
 # Big-Brother-19
 Simulator for Big Brother 19 (US)
 
@@ -26,7 +26,7 @@ Double evictions in Weeks 7 and 10, and Week 11 when the Halting Hex cancelled a
 - The Story tab now tells each week in several paragraphs with the reasons behind it (why the nominees, why the veto was or was not used, how the vote broke, what happened to the alliances). Reasons are computed from the state at the time and are only shown once that event has been revealed.
 
 ### Fights and comfort change the game (Story Mode, influence on)
-At each eviction the ledger can decide (deterministically from the seed, no extra randomness) that a strong open grudge boils over into a fight, or that someone hurt by the week gets comforted. A fight adds mutual grudges, makes two allies take sides and strains any shared alliance; comfort adds a bond. These feed the capped relationship lever, so they can shift later nominations and votes. The feeds then show the fight, the cold shoulder the next day, and the comfort scene. With influence off they are only text, so Simulator and Story still match.
+At each eviction the ledger can decide (deterministically from the seed, no extra randomness) that a strong open grudge boils over into a fight, or that someone hurt by the week gets comforted. A fight adds mutual grudges, makes two allies take sides and strains any shared alliance; comfort adds a bond. These feed the capped relationship lever, so they can shift later nominations and votes. The feeds then show the fight, the cold shoulder the next day, and the comfort scene. These incidents always change the game in Story Mode. The influence toggle only controls the wider ledger (deals, favors, older grudges). Simulator Mode stays the clean baseline with no ledger.
 
 Also in Story Mode with influence on: a repeated comfort between two people can start a new small alliance (The Late Night Crew, etc.), and a backdoor plan can leak (an ally of the target warns them), which adds a grudge toward the HOH and shows up as a warning and confrontation on the feeds.
 

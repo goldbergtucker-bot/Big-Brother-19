@@ -113,15 +113,8 @@
     </section>`;
   }
 
-  function targetPanel(d, view) {
-    const target = d.intendedTarget || view?.intendedTarget;
-    const backdoor = byId(view, d.backdoorTargetId || view?.backdoorTargetId);
-    if (!target && !backdoor) return "";
-    return `<section class="target-panel">
-      ${target ? `<div><span>HOH'S INTENDED TARGET</span><strong>${esc(displayText(target))}</strong></div>` : ""}
-      ${backdoor ? `<div><span>POTENTIAL BACKDOOR TARGET</span><strong>${esc(displayName(backdoor))}</strong></div>` : ""}
-    </section>`;
-  }
+  // The HOH's target is no longer shown as a label; the live feeds and the story tell it instead.
+  function targetPanel() { return ""; }
 
   function liveFeedCard(entry) {
     const d=entry.data||{}, items=d.feedItems||[], context=d.contextNotes||[];

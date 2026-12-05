@@ -3443,7 +3443,7 @@
     ['{A} says the best bet is to stay close to {hoh} and avoid causing trouble, and {B} agrees.']
   ]);
   H('hoh-celebrates',[
-    ['{A} shows {B} around the HOH room, laughing about the photos and the letters from home.','{A} takes {B} on a tour of the HOH room {loc} and shows off the prize basket.'],
+    ['{A} shows {B} around the HOH room, laughing about the photos and the letters from home.','{A} takes {B} on a tour of the room and shows off the prize basket.'],
     ['{B} says the room is nicer than anything in the house, and {A} says {A.he} plans to enjoy it for the week.']
   ]);
   H('vote-confront',[
@@ -3959,6 +3959,86 @@
   }
   function marker(minute,text,people){return {time:timeLabel(minute),minute,text,participants:(people||[]).filter(Boolean).map(p=>p.id),kind:'feed-break'};}
 
+  /* ---------- per-season variety: a house culture and small everyday moments that differ on every new run ---------- */
+  const VAR={
+    dish:['grilled cheese','pasta with far too much garlic','breakfast burritos','pancakes in questionable shapes','loaded nachos','egg fried rice','quesadillas','French toast','a huge pot of chili','tacos','pesto pasta','homemade pizza','a stir fry','mac and cheese with sliced hot dogs','baked potatoes','a mystery casserole','scrambled eggs for twelve','garlic bread','veggie omelets','ramen with everything in the fridge'],
+    game:['hearts','spades','Uno','Scrabble','Jenga','charades','Connect Four','rummy','dominoes','Pictionary','trivia','Taboo','slapjack','cornhole','ping pong','darts','rock paper scissors tournaments','twenty questions','chess','checkers'],
+    song:['an old-school slow jam','a one-hit wonder from middle school','a power ballad','a country song nobody admits to knowing','a boy band classic','a disco track','the theme song of a kids cartoon','a song from a road trip years ago','a rap verse they all know by heart','a musical showtune'],
+    show:['a reality dating show','a cooking competition','a true-crime podcast','an old sitcom','a nature documentary','a superhero movie','a Saturday morning cartoon','a talent show','a spy thriller','a horror movie','a game show','a teen drama'],
+    topic:['the best road trip they have ever taken','the weirdest job they ever had','a family holiday tradition','the worst haircut of their life','their dream house','what they would do with the prize money','a childhood pet','their favorite kind of weather','what they miss most about home','a talent nobody back home knows about','the worst date they have ever been on','a strange thing they were afraid of as a kid','the first concert they went to','a food they refuse to eat','a childhood nickname that never went away','how they would spend a perfect Sunday'],
+    mishap:['the blender lid flies off and covers half the counter','the smoke alarm goes off for no reason','the toaster burns four slices in a row','the pool net floats away','a carton of eggs slides off the counter','the microwave beeps nonstop until somebody gives in','a cabinet door comes off in somebody\'s hand','the ice machine jams','a pot boils over onto the stove','the backyard sprinkler turns on at the wrong moment','the remote control disappears for an hour','the dishwasher makes a noise nobody can explain'],
+    chore:['washing the dishes','doing the laundry','scrubbing the bathroom','mopping the kitchen floor','taking out the recycling','cleaning out the fridge','wiping down the backyard furniture','taking out the trash','vacuuming the couch cushions','reorganizing the pantry'],
+    joke:['the haunted blender','the sock that lives on the stairs','the loudest ice machine in America','the mystery stain on the couch','the pool noodle that has seen things','the sad lone grape in the fridge','the cabinet that never closes','the toaster with a personality','the fridge door that hums','the broken lamp nobody will admit to breaking'],
+    ritual:['card game','stretch circle','hallway dance break','taco night','coffee at sunrise','lap around the backyard','recap in the kitchen'],
+    nick:['Captain Snack','Chef Chaos','the Mayor','Coach','Professor','the Night Owl','Sunshine','Cardio King','the Sleepwalker','Spreadsheet','Dr. Dishes','the Referee'],
+    skill:['juggle three oranges','whistle with two fingers','do a cartwheel','moonwalk','crack an egg one-handed','do a perfect cannonball','spin a basketball on a finger','roll their tongue','solve a Rubik\'s cube','flip a pancake','do a handstand against the wall','balance a spoon on their nose'],
+    result:['mixed results','a lot of laughing','one very close call','a small round of applause','a bruised ego','nobody keeping a straight face','a new house record'],
+    room:['in the kitchen','in the living room','by the pool','in the backyard','on the patio','at the dining table','in the bedroom','in the gym','on the couch','in the hammock area','in the lounge chairs']
+  };
+  const vpick=k=>pick(VAR[k]);
+  function cultureFor(s){
+    s.__culture=s.__culture||{};
+    const C=s.__culture;
+    if(!C.joke){C.joke=vpick('joke');C.ritual=vpick('ritual');C.game=vpick('game');C.show=vpick('show');C.nicks={};C.food={};C.skill={};
+      s.houseguests.forEach(h=>{C.nicks[h.id]=chance(.4)?vpick('nick'):null;C.food[h.id]=vpick('dish');C.skill[h.id]=vpick('skill');});}
+    return C;
+  }
+  function gp(p){const g=String(p&&p.gender||'').toLowerCase();if(g.startsWith('m'))return {he:'he',his:'his',him:'him',self:'himself'};if(g.startsWith('f')||g==='w')return {he:'she',his:'her',him:'her',self:'herself'};return {he:'they',his:'their',him:'them',self:'themselves'};}
+  const EXTRA1=[
+    (a,C)=>`${a.n} spends a while ${vpick('room')} trying to ${C.skill[a.p.id]}, with ${vpick('result')}.`,
+    (a,C)=>`${a.n} decides to cook ${C.food[a.p.id]} in the kitchen, and the smell pulls half the house toward the kitchen.`,
+    (a,C)=>`${a.n} hums ${vpick('song')} ${vpick('room')} without noticing anyone else can hear it.`,
+    (a,C)=>`${a.n} stares at the ${pick(['ceiling','pantry shelves','backyard fence','fridge'])} for a long time, then goes to get a snack and forgets why ${gp(a.p).he} came in.`,
+    (a,C)=>`${a.n} takes on ${vpick('chore')} alone and refuses all offers of help.`,
+    (a,C)=>`${a.n} talks to the cameras about ${vpick('topic')}, then laughs at ${gp(a.p).self} for rambling.`,
+    (a,C)=>`${a.n} reads a note taped inside the pantry door about ${C.joke}, shakes ${gp(a.p).his} head and goes back to making lunch.`,
+    (a,C)=>`${a.n} does a slow workout ${vpick('room')} and counts out loud so everyone knows how hard it is.`,
+    (a,C)=>`${a.n} sits ${vpick('room')} with a book for nearly an hour and tells anyone who walks past that this is the quietest ${gp(a.p).he} has been all week.`,
+    (a,C)=>`${vpick('mishap')} while ${a.n} is standing right there, and ${a.n} pretends it was planned.`
+  ];
+  const EXTRA2=[
+    (a,b,C)=>`${a.n} and ${b.n} play ${vpick('game')} ${vpick('room')} for money that does not exist, and the trash talk gets louder every round.`,
+    (a,b,C)=>`${a.n} makes ${C.food[a.p.id]} for ${b.n} in the kitchen, and ${b.n} rates it out of ten with no mercy.`,
+    (a,b,C)=>`${a.n} and ${b.n} swap stories about ${vpick('topic')} ${vpick('room')}, and neither one can stop laughing.`,
+    (a,b,C)=>`${a.n} and ${b.n} argue about ${vpick('show')} ${vpick('room')}, each sure the other one has it all wrong.`,
+    (a,b,C)=>`${a.n} tries to teach ${b.n} how to ${C.skill[a.p.id]} ${vpick('room')}, and it ends with ${vpick('result')}.`,
+    (a,b,C)=>`${a.n} and ${b.n} split up ${vpick('chore')} between them and bicker over who got the worse half.`,
+    (a,b,C)=>`${vpick('mishap')} and ${a.n} and ${b.n} spend ten minutes trying to fix it before giving up and blaming ${C.joke}.`,
+    (a,b,C)=>`${a.n} and ${b.n} put on ${vpick('song')} ${vpick('room')} and sing every word, badly and with feeling.`,
+    (a,b,C)=>`${a.n} and ${b.n} stay up talking ${vpick('room')} about ${vpick('topic')}, long after the others have drifted off.`,
+    (a,b,C)=>`${a.n} dares ${b.n} to ${C.skill[b.p.id]} in front of the cameras, and ${b.n} actually tries it.`,
+    (a,b,C)=>`${a.n} and ${b.n} rewatch the same moment of ${C.show} in their heads and quote it back and forth ${vpick('room')} until somebody tells them to stop.`,
+    (a,b,C)=>`${a.n} and ${b.n} lie out ${vpick('room')} naming every kind of food they will eat first when they get out.`
+  ];
+  const EXTRA3=[
+    (a,b,c,C)=>`${a.n}, ${b.n} and ${c.n} start a game of ${vpick('game')} ${vpick('room')}, and within minutes it has rules nobody can agree on.`,
+    (a,b,c,C)=>`${a.n}, ${b.n} and ${c.n} cook ${C.food[a.p.id]} together in the kitchen and argue the whole time about who is in charge.`,
+    (a,b,c,C)=>`${a.n}, ${b.n} and ${c.n} take turns telling stories about ${vpick('topic')}, and ${c.n} ends up with the winning one.`,
+    (a,b,c,C)=>`${a.n}, ${b.n} and ${c.n} do the nightly ${C.ritual} ${vpick('room')}, and ${b.n} is the only one taking it seriously.`,
+    (a,b,c,C)=>`${vpick('mishap')}, and ${a.n}, ${b.n} and ${c.n} all blame ${C.joke} at the same time.`,
+    (a,b,c,C)=>`${a.n}, ${b.n} and ${c.n} lie around ${vpick('room')} ranking ${pick(['every cereal','every pizza topping','every road trip snack','the best sandwiches','the worst household chores'])} from best to worst, and nobody agrees on anything.`
+  ];
+  function extrasFor(s,items,day,active,count){
+    const C=cultureFor(s),out=[];
+    const act=active.filter(h=>h&&h.id);if(act.length<2)return out;
+    const dn=items.filter(i=>i.kind==='feed-break').sort((x,y)=>x.minute-y.minute);const wins=[];let d0=null;dn.forEach(i=>{if(/DOWN/.test(i.text))d0=i.minute;else if(/BACK UP/.test(i.text)&&d0!==null){wins.push([d0,i.minute]);d0=null;}});
+    const taken=items.map(i=>i.minute);
+    for(let k=0;k<count;k++){
+      let m=null;
+      for(let t=0;t<40;t++){const x=T(10,30)+Math.floor(Math.random()*(T(24,10)-T(10,30)));
+        if(taken.every(y=>Math.abs(y-x)>=12)&&!wins.some(w=>x>=w[0]-8&&x<=w[1]+8)){m=x;break;}}
+      if(m===null)continue;taken.push(m);
+      const sz=chance(.35)?1:chance(.7)?2:3;
+      const ppl=shuffle(act).slice(0,sz).map(p=>({p,n:nick(p)}));
+      let text;
+      if(sz===1)text=pick(EXTRA1)(ppl[0],C);else if(sz===2)text=pick(EXTRA2)(ppl[0],ppl[1],C);else if(ppl.length>=3)text=pick(EXTRA3)(ppl[0],ppl[1],ppl[2],C);else continue;
+      text=text.charAt(0).toUpperCase()+text.slice(1);
+      const nn=C.nicks[ppl[0].p.id];if(nn&&chance(.3))text+=` By now the others have taken to calling ${ppl[0].n} ${nn}.`;
+      out.push({time:timeLabel(m),minute:m,text,participants:ppl.map(x=>x.p.id),kind:pick(['social','fun','social']),location:'Around the house'});
+    }
+    return out;
+  }
+
   function generateDay(s,W,anchor,day,U,wants){
     const cfg=DAYCFG[day];if(!cfg)return [];
     newDay(U);
@@ -4030,7 +4110,9 @@
       }
       fillSlot(sl.minute,c);
     });
+    try{const act=(mk(day==='Thursday'?T(23):T(14)).active||[]);items.push(...extrasFor(s,items,day,act,Math.max(2,Math.min(6,Math.round(act.length/3)))));}catch(e){}
     const bed=bedtimeItem(s,items,cfg,day);if(bed)items.push(bed);
+    items.forEach(it=>{it.text=it.text.replace(/\b(in|at|on|by) (the [A-Za-z' —-]+?) \1 \2\b/g,'$1 $2');});
     return items.filter(it=>!/[{}]|undefined|\bnull\b/.test(it.text)).sort((a,b)=>a.minute-b.minute);
   }
 

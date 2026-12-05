@@ -48,7 +48,7 @@
   function addThread(st,t){
     if(t.aId===t.bId)return null;
     const ex=st.threads.find(x=>x.kind===t.kind&&x.aId===t.aId&&x.bId===t.bId&&x.status!=="closed");
-    if(ex){ex.weight=Math.round(clamp(ex.weight+t.weight,0,6)*100)/100;ex.week=t.week;ex.why=t.why||ex.why;return ex;}
+    if(ex){ex.weight=Math.round(clamp(ex.weight+t.weight,0,6)*100)/100;ex.week=t.week;ex.why=t.why||ex.why;if(t.inc)ex.inc=true;return ex;}
     const n={id:st.threads.length+1,status:"open",...t,weight:clamp(t.weight,0,6)};st.threads.push(n);return n;
   }
   function addFact(st,f){const r={id:st.facts.length+1,src:st._src||null,...f};st.facts.push(r);return r;}
@@ -147,7 +147,7 @@
     const dbl=(window.BB19_CONFIG&&window.BB19_CONFIG.doubleEvictionWeeks)||[];
     if(e.phase==='double-eviction'||dbl.includes(wk)||(s.houseguests||[]).filter(h=>h.active).length<=5)return;
     const seed=String(s.seedUsed||s.settings&&s.settings.seed||"x");
-    const alive=(s.houseguests||[]).filter(h=>h.active&&h.id!==e.evictedId).map(h=>h.id);
+    const alive=(s.houseguests||[]).filter(h=>h.active).map(h=>h.id);
     st.fights=st.fights||{};
     // one fight per week at most, from the strongest open grudge between two people still in the house
     const g=st.threads.filter(x=>x.kind==="grudge"&&x.status==="open"&&x.weight>=2.5&&alive.includes(x.aId)&&alive.includes(x.bId)&&x.why!=="fight")
@@ -157,32 +157,32 @@
       const A=x.aId,B=x.bId,C=bestAlly(s,A,[B],alive),D=bestAlly(s,B,[A,C],alive);
       if(!C||!D)continue;
       st.fights[[A,B].sort().join("|")]=wk;
-      const al=sharedAl(s,A,B,wk);if(al)al.strained=wk+1;
-      addThread(st,{kind:"grudge",aId:A,bId:B,weight:2,week:wk,why:"fight"});
-      addThread(st,{kind:"grudge",aId:B,bId:A,weight:2.5,week:wk,why:"fight"});
-      addThread(st,{kind:"bond",aId:C,bId:A,weight:1,week:wk,why:"took-side"});
-      addThread(st,{kind:"bond",aId:D,bId:B,weight:1,week:wk,why:"took-side"});
-      addThread(st,{kind:"grudge",aId:C,bId:B,weight:1,week:wk,why:"took-side"});
-      addThread(st,{kind:"grudge",aId:D,bId:A,weight:1,week:wk,why:"took-side"});
-      addFact(st,{week:wk+1,kind:"fight",actors:[A,B,C,D],visibility:"public",knownBy:"all",text:`${nm(s,A)} and ${nm(s,B)} have a blow-up fight; ${nm(s,C)} backs ${nm(s,A)} and ${nm(s,D)} backs ${nm(s,B)}.`,whyKey:x.why});
+      const al=sharedAl(s,A,B,wk);if(al)al.strained=wk;
+      addThread(st,{kind:"grudge",aId:A,bId:B,weight:2,week:wk,why:"fight",inc:true});
+      addThread(st,{kind:"grudge",aId:B,bId:A,weight:2.5,week:wk,why:"fight",inc:true});
+      addThread(st,{kind:"bond",aId:C,bId:A,weight:1,week:wk,why:"took-side",inc:true});
+      addThread(st,{kind:"bond",aId:D,bId:B,weight:1,week:wk,why:"took-side",inc:true});
+      addThread(st,{kind:"grudge",aId:C,bId:B,weight:1,week:wk,why:"took-side",inc:true});
+      addThread(st,{kind:"grudge",aId:D,bId:A,weight:1,week:wk,why:"took-side",inc:true});
+      addFact(st,{week:wk,kind:"fight",actors:[A,B,C,D],visibility:"public",knownBy:"all",text:`${nm(s,A)} and ${nm(s,B)} have a blow-up fight; ${nm(s,C)} backs ${nm(s,A)} and ${nm(s,D)} backs ${nm(s,B)}.`,whyKey:x.why});
       break;
     }
     // comfort for someone hurt by the week's events
-    const hurt=st.threads.filter(x=>x.kind==="grudge"&&x.status==="open"&&x.weight>=2&&alive.includes(x.aId)&&["nominated","voted-out-friend","replacement","broken-deal"].includes(x.why)&&x.week>=wk-1);
+    const hurt=st.threads.filter(x=>x.kind==="grudge"&&x.status==="open"&&x.weight>=2&&alive.includes(x.aId)&&["nominated","voted-out-friend","replacement","broken-deal"].includes(x.why)&&x.week>=wk-1&&x.week<=wk);
     for(const x of hurt){
       if(h32(seed+":comfort:"+wk+":"+x.aId)>=.4)continue;
       const F=bestAlly(s,x.aId,[x.bId],alive);if(!F)continue;
-      addThread(st,{kind:"bond",aId:x.aId,bId:F,weight:1.8,week:wk,why:"comfort"});
-      addThread(st,{kind:"bond",aId:F,bId:x.aId,weight:1.2,week:wk,why:"comfort"});
+      addThread(st,{kind:"bond",aId:x.aId,bId:F,weight:1.8,week:wk,why:"comfort",inc:true});
+      addThread(st,{kind:"bond",aId:F,bId:x.aId,weight:1.2,week:wk,why:"comfort",inc:true});
       {const key=[x.aId,F].sort().join("|");st.comforts=st.comforts||{};st.comforts[key]=(st.comforts[key]||0)+1;
        const made=(s.feedAlliances||[]).filter(a=>a.born==="comfort").length;
-       if(influenceOn(s)&&st.comforts[key]>=2&&made<2&&!sharedAl(s,x.aId,F,wk+1)){
+       if(isStory(s)&&st.comforts[key]>=2&&made<2&&!sharedAl(s,x.aId,F,wk)){
          const G=bestAlly(s,F,[x.aId,x.bId],alive);
          if(G){s.feedAlliances=s.feedAlliances||[];const nmz=["The Late Night Crew","The Kitchen Table","The Understudies"][made];
-           const al={id:"feed-c"+(s.feedAlliances.length),name:nmz,memberIds:[x.aId,F,G],formedWeek:wk+1,active:true,strength:"solid",secret:false,feed:true,born:"comfort"};
+           const al={id:"feed-c"+(s.feedAlliances.length),name:nmz,memberIds:[x.aId,F,G],formedWeek:wk,active:true,strength:"solid",secret:false,feed:true,born:"comfort"};
            s.feedAlliances.push(al);
-           addFact(st,{week:wk+1,kind:"new-alliance",actors:[x.aId,F,G],visibility:"private",knownBy:[x.aId,F,G],text:`${nm(s,x.aId)}, ${nm(s,F)} and ${nm(s,G)} form ${nmz}.`,name:nmz});}}}
-      addFact(st,{week:wk+1,kind:"comfort",actors:[x.aId,F],about:[x.bId],visibility:"private",knownBy:[x.aId,F],text:`${nm(s,F)} comforts ${nm(s,x.aId)}.`,whyKey:x.why});
+           addFact(st,{week:wk,kind:"new-alliance",actors:[x.aId,F,G],visibility:"private",knownBy:[x.aId,F,G],text:`${nm(s,x.aId)}, ${nm(s,F)} and ${nm(s,G)} form ${nmz}.`,name:nmz});}}}
+      addFact(st,{week:wk,kind:"comfort",actors:[x.aId,F],about:[x.bId],visibility:"private",knownBy:[x.aId,F],text:`${nm(s,F)} comforts ${nm(s,x.aId)}.`,whyKey:x.why});
       break;
     }
   }
@@ -200,14 +200,15 @@
     switch(e.type){
       case "nominations":{
         whyNoms(s,st,e,wk);
+        if(e.phase!=='premiere'&&st.incWeek!==wk){st.incWeek=wk;incidents(s,st,e,wk);}
         if(e.backdoorPlanActive&&e.backdoorTargetId&&e.hohId){
           const seed0=String(s.seedUsed||(s.settings&&s.settings.seed)||"x"),al0=(s.houseguests||[]).filter(h=>h.active).map(h=>h.id);
           const T0=e.backdoorTargetId,H0=e.hohId;
           if(al0.includes(T0)&&h32(seed0+":leak:"+wk+T0)<.4){
             const L0=bestAlly(s,T0,[H0],al0);
             if(L0){
-              addThread(st,{kind:"grudge",aId:T0,bId:H0,weight:3,week:wk,why:"leaked-plan"});
-              addThread(st,{kind:"bond",aId:T0,bId:L0,weight:1.5,week:wk,why:"warned"});
+              addThread(st,{kind:"grudge",aId:T0,bId:H0,weight:3,week:wk,why:"leaked-plan",inc:true});
+              addThread(st,{kind:"bond",aId:T0,bId:L0,weight:1.5,week:wk,why:"warned",inc:true});
               addFact(st,{week:wk,kind:"leak",actors:[L0,T0,H0],visibility:"private",knownBy:[L0,T0],text:`${nm(s,L0)} warns ${nm(s,T0)} about ${nm(s,H0)}'s plan.`});
             }
           }
@@ -248,7 +249,6 @@
         (s.houseguests||[]).forEach(h=>{if(!h.active||h.id===ev)return;
           const rr=s.relationships?.[h.id]?.[ev];if(rr&&(Number(rr.friendship)>=70)){
             (e.votes||[]).filter(v=>v.targetId===ev).forEach(v=>{if(v.voterId!==h.id)addThread(st,{kind:"grudge",aId:h.id,bId:v.voterId,weight:1,week:wk,why:"voted-out-friend"});});}});
-        incidents(s,st,e,wk);
         break;}
       case "friendship-bracelets":
         (e.recipientIds||[]).forEach(rid=>addThread(st,{kind:"debt",aId:rid,bId:e.winnerId,weight:2,week:0,why:"bracelet"}));
@@ -277,24 +277,26 @@
   // Capped decision lever. a is the decider, b is the houseguest being judged.
   // Positive = a is more favourable to b. Only things a personally knows count.
   function bias(s,aId,bId){
-    if(!influenceOn(s))return 0;
+    if(!isStory(s)||!s.story)return 0;
+    const full=influenceOn(s);
     const st=s.story;let v=0;
     for(const t of st.threads){
       if(t.status==="closed"||t.aId!==aId||t.bId!==bId)continue;
+      if(!full&&!t.inc)continue;
       if(t.kind==="grudge")v-=t.weight*1.6;
       else if(t.kind==="bond")v+=t.weight*1.4;
       else if(t.kind==="debt")v+=t.weight*1.2;
     }
-    for(const d of st.deals){
+    for(const d of (full?st.deals:[])){
       if(d.status!=="active")continue;
       const wk=typeof s.week==="number"?s.week:99;if(wk<d.fromWeek)continue;
       if(!((d.aId===aId&&d.bId===bId)||(d.aId===bId&&d.bId===aId)))continue;
       v+=d.type==="target"?0:(d.type==="info"?1:4);
     }
-    const sh=(s.alliances||[]).filter(al=>al.active!==false&&al.memberIds.includes(aId)&&al.memberIds.includes(bId));
+    const sh=(!full?[]:(s.alliances||[])).filter(al=>al.active!==false&&al.memberIds.includes(aId)&&al.memberIds.includes(bId));
     sh.forEach(al=>{const str=Number(al.strength)||3;v+=(str-3)*1.5;});
     const wk2=typeof s.week==="number"?s.week:99,SW={strong:4,solid:3.5,loose:2.5};
-    (s.feedAlliances||[]).filter(al=>al.active!==false&&wk2>=(al.formedWeek||1)&&al.memberIds.includes(aId)&&al.memberIds.includes(bId)).forEach(al=>{v+=((SW[al.strength]||3)-3)*1.5+1;});
+    (!full?[]:(s.feedAlliances||[])).filter(al=>al.active!==false&&wk2>=(al.formedWeek||1)&&al.memberIds.includes(aId)&&al.memberIds.includes(bId)).forEach(al=>{v+=((SW[al.strength]||3)-3)*1.5+1;});
     return clamp(v,-CAP,CAP);
   }
 

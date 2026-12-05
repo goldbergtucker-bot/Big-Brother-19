@@ -64,7 +64,8 @@
     for(let i=0;i<recIndex;i++){const e=s.history[i];
       if(e.type==='eviction'&&e.evictedId)gone.add(e.evictedId);
       if(e.type==='swap'&&e.evictedId)gone.add(e.evictedId);
-      if(e.type==='self-eviction'&&e.selfEvictedId)gone.add(e.selfEvictedId);}
+      if(e.type==='self-eviction'&&e.selfEvictedId)gone.add(e.selfEvictedId);
+      if(e.type==='battleback-return'&&e.winnerId)gone.delete(e.winnerId);}
     const a=s.houseguests.filter(h=>!gone.has(h.id)).map(h=>h.id);cache.set(recIndex,a);return a;
   }
   const rel=(s,a,b)=>s.relationships?.[a]?.[b]||{};
@@ -274,10 +275,13 @@
     if(nd){const up=items.find(i=>i.kind==='feed-break'&&/BACK UP/.test(i.text)&&i.minute>nd.minute);if(up)o.nomsUp=up.minute;}
     return o;
   }
+  let WINS=[];
+  function winsOf(items){const b=items.filter(i=>i.kind==='feed-break').sort((x,y)=>x.minute-y.minute),o=[];let dn=null;b.forEach(i=>{if(/DOWN/.test(i.text))dn=i.minute;else if(/BACK UP/.test(i.text)&&dn!==null){o.push([dn,i.minute]);dn=null;}});return o;}
   function freeMinute(r,items,lo,hi){
     if(hi<=lo)return null;
-    for(let k=0;k<70;k++){
+    for(let k=0;k<90;k++){
       const m=lo+Math.floor(r()*(hi-lo));
+      if(WINS.some(w=>m>=w[0]-6&&m<=w[1]+6))continue;
       if(items.every(i=>Math.abs(i.minute-m)>=(k<30?9:5)))return m;
     }
     return null;
@@ -302,6 +306,7 @@
       const alive=aliveAt(s,idx,alive0);const A=id=>alive.includes(id);
       const feedLo=Math.min(...items.filter(i=>i.kind!=='feed-break').map(i=>i.minute),T(10));
       const feedHi=Math.max(...items.filter(i=>i.kind!=='feed-break').map(i=>i.minute),T(24));
+      WINS=winsOf(items);
       const queue=[]; // {lo,hi,bank,q,ids,loc}
       const add=(bank,q,ids,lo,hi,locs)=>{ids=ids.filter(Boolean);if(new Set(ids).size!==ids.length||!ids.every(A))return;queue.push({bank,q,ids,lo,hi,loc:rndOf(locs||PRIVATE)});};
       const als=(s.feedAlliances||[]).concat(s.alliances||[]).filter(a=>a.active!==false&&(!a.formedWeek||w>=a.formedWeek));
@@ -449,32 +454,33 @@
         p0.done=true;
         add(v.targetId===p0.a?'followUpEvade':'followUpKeep',q0({A:nm(s,p0.a),B:nm(s,p0.b)}),[p0.a,p0.b],feedLo,Math.min(feedHi,day==='Thursday-pre-eviction'?T(16,30):feedHi));
       });
+      const incLo=day==='Friday'?(mkr.nomsUp||T(20,50))+8:feedLo;
       // ---- fights and comfort that really happened in the game (the ledger already applied their effects) ----
       if(st&&rank>=1&&rank<=6){
         st.facts.filter(f=>(f.kind==='fight'||f.kind==='comfort'||f.kind==='new-alliance')&&f.week<=w&&!doneFacts.has('i'+f.id)).forEach(f=>{
           const due=true;
-          if(!due)return;if(f.kind==='fight'&&A(f.actors[0])&&A(f.actors[1])&&!(A(f.actors[2])&&A(f.actors[3]))){doneFacts.add('i'+f.id);add('grudgeBlow',q0({A:nm(s,f.actors[0]),B:nm(s,f.actors[1]),why:'the fight that has been building'}),f.actors.slice(0,2),feedLo,feedHi);return;}if(!f.actors.every(A))return;doneFacts.add('i'+f.id);
+          if(!due)return;if(f.kind==='fight'&&A(f.actors[0])&&A(f.actors[1])&&!(A(f.actors[2])&&A(f.actors[3]))){doneFacts.add('i'+f.id);add('grudgeBlow',q0({A:nm(s,f.actors[0]),B:nm(s,f.actors[1]),why:'the fight that has been building'}),f.actors.slice(0,2),incLo,feedHi);return;}if(!f.actors.every(A))return;doneFacts.add('i'+f.id);
           const why=f.whyKey==='nominated'?'being nominated':f.whyKey==='replacement'?'being named as the replacement':f.whyKey==='broken-deal'?'a broken promise':f.whyKey==='voted-out-friend'?'the way a friend was voted out':'what has been happening between them';
-          if(f.kind==='new-alliance'){add('allianceBorn',q0({names:listJoin(f.actors.map(i=>nm(s,i))),name:f.name}),f.actors,feedLo,feedHi,['Bedroom','Backyard — Patio']);return;}
+          if(f.kind==='new-alliance'){add('allianceBorn',q0({names:listJoin(f.actors.map(i=>nm(s,i))),name:f.name}),f.actors,incLo,feedHi,['Bedroom','Backyard — Patio']);return;}
           if(f.kind==='fight'){
             const [a,b,c2,d]=f.actors;
-            add('fightBlow',q0({A:nm(s,a),B:nm(s,b),C:nm(s,c2),D:nm(s,d),why}),f.actors,feedLo,feedHi);queue.unshift(queue.pop());
+            add('fightBlow',q0({A:nm(s,a),B:nm(s,b),C:nm(s,c2),D:nm(s,d),why}),f.actors,incLo,feedHi);queue.unshift(queue.pop());
             pending.push({fightA:a,fightB:b,F:c2,week:w,rank,done:false,kind:'fight'});
-          }else add('comfort',q0({A:nm(s,f.actors[0]),F:nm(s,f.actors[1]),why}),f.actors,feedLo,feedHi);
+          }else add('comfort',q0({A:nm(s,f.actors[0]),F:nm(s,f.actors[1]),why}),f.actors,incLo,feedHi);
         });
         pending.filter(p0=>p0.kind==='fight'&&!p0.done&&p0.week<=w&&(p0.week<w||(rank>p0.rank&&rank<=p0.rank+2))).forEach(p0=>{
           if(!A(p0.fightA)||!A(p0.F)||!A(p0.fightB))return;p0.done=true;
-          add('fightAfter',q0({A:nm(s,p0.fightA),B:nm(s,p0.fightB),F:nm(s,p0.F)}),[p0.fightA,p0.F],feedLo,feedHi);
+          add('fightAfter',q0({A:nm(s,p0.fightA),B:nm(s,p0.fightB),F:nm(s,p0.F)}),[p0.fightA,p0.F],incLo,feedHi);
         });
       }
       if(st&&rank>=1&&rank<=4){
         st.facts.filter(f=>f.kind==='leak'&&f.week===w&&!doneFacts.has('l'+f.id)).forEach(f=>{
           const [L,T0,H0]=f.actors;if(![L,T0,H0].every(A))return;doneFacts.add('l'+f.id);
-          add('leak',q0({F:nm(s,L),T:nm(s,T0),H:nm(s,H0)}),[L,T0],feedLo,feedHi);
+          add('leak',q0({F:nm(s,L),T:nm(s,T0),H:nm(s,H0)}),[L,T0],incLo,feedHi);
           pending.push({leak:true,T:T0,H:H0,week:w,rank,done:false});
         });
         pending.filter(p0=>p0.leak&&p0.week===w&&!p0.done&&rank>p0.rank&&rank<=p0.rank+2).forEach(p0=>{
-          if(!A(p0.T)||!A(p0.H))return;p0.done=true;add('leakConfront',q0({T:nm(s,p0.T),H:nm(s,p0.H)}),[p0.T,p0.H],feedLo,feedHi,['HOH Room','Kitchen']);
+          if(!A(p0.T)||!A(p0.H))return;p0.done=true;add('leakConfront',q0({T:nm(s,p0.T),H:nm(s,p0.H)}),[p0.T,p0.H],incLo,feedHi,['HOH Room','Kitchen']);
         });
       }
       // ---- backdoor plans develop: suspicion, a debate about warning the target ----
@@ -501,28 +507,37 @@
           const x=cand[Math.floor(r()*cand.length)];const al=x.a,mem=x.mem.slice(0,7);
           const prevEv=(C[w-1]||{}).ev;const names=listJoin(mem.map(i=>nm(s,i)));
           const inN=noms.filter(n=>mem.includes(n));const hohIn=H&&mem.includes(H);
-          const L=[];
+          let L=null,lo=feedLo,hi=feedHi;
+          const nomsUp=(mkr.nomsUp||T(20,50))+8,nomsDn=mkr.nomsDown,vDn=(mkr.vetoDown||T(15,20))-12,vUp=(mkr.vetoUp||T(16,30))+14;
+          const nomLine=(late)=>hohIn?`${Hn} walks the group through the nominations of ${nm(s,noms[0])} and ${nm(s,noms[1])} and asks everyone to keep the plan inside the room until the veto players are picked.`
+            :inN.length?`${nm(s,inN[0])} is on the block, so the meeting turns into a plan to keep ${pr(s,inN[0]).him} safe: whose name might come out of the veto draw, who could be talked into voting differently.`
+            :`The nominations missed all of them, and the group spends the time working out where ${Hn} stands and who the real target is.`;
           if((day==='Thursday'||day==='Friday')&&prevEv&&al.memberIds.includes(prevEv.evictedId)&&!A(prevEv.evictedId)){
-            L.push(`With ${nm(s,prevEv.evictedId)} gone, they count what is left of the group and promise each other the next vote will not split them.`);
-          }else if(!c.hoh||noms.length<2||(day==='Thursday')){
-            L.push(w===1?`They agree to stick together, keep the circle small and tell nobody outside it what was said.`:`They agree on how they want the new week to go and who they can trust to keep a secret.`);
-          }else if(!veto&&(day==='Friday'||day==='Saturday'||day==='Sunday'||day==='Monday')){
-            if(hohIn)L.push(`${Hn} walks the group through the nominations of ${nm(s,noms[0])} and ${nm(s,noms[1])} and asks everyone to keep the plan inside the room until the veto is decided.`);
-            else if(inN.length)L.push(`${nm(s,inN[0])} is on the block, so the meeting turns into a plan to keep ${pr(s,inN[0]).him} safe: who might win the veto, who could be talked into voting differently.`);
-            else L.push(`The nominations missed all of them, and the group spends the time working out where ${Hn} stands and who the real target is.`);
-          }else if(veto&&day!=='Wednesday'&&day!=='Thursday-pre-eviction'){
-            const used=veto.used?`the veto was used`:`the veto was not used`;
-            L.push(`Now that ${used}, they count the votes they can rely on and agree to stay on the same page until Thursday.`);
-          }else if(c.ev){
+            L=`With ${nm(s,prevEv.evictedId)} gone, they count what is left of the group and promise each other the next vote will not split them.`;
+            if(day==='Friday'&&nomsDn)hi=nomsDn-10;
+          }else if(!c.hoh||noms.length<2||day==='Thursday'){
+            L=w===1?`They agree to stick together, keep the circle small and tell nobody outside it what was said.`:`They agree on how they want the new week to go and who they can trust to keep a secret.`;
+          }else if(day==='Friday'){
+            if(nomsDn&&r()<.4){hi=nomsDn-10;L=w===1?`They agree to stick together and keep the circle small before the nominations change the mood in the house.`:`They compare notes on what ${Hn} might do at the nomination ceremony and promise to stay calm whatever happens.`;}
+            else{lo=nomsUp;L=nomLine();}
+          }else if(day==='Saturday'){
+            hi=Math.min(feedHi,T(16,30));L=nomLine();
+          }else if(day==='Sunday'||(day==='Monday'&&vDn>feedLo+30&&r()<.5)){
+            if(day==='Monday')hi=vDn;
+            L=povId?`With ${nm(s,povId)} holding the veto, they talk through what ${nm(s,povId)} might do on Monday and who should make a case to ${pr(s,povId).him}.`:nomLine();
+          }else if(veto&&(day==='Monday'||day==='Tuesday')){
+            if(day==='Monday')lo=vUp;
+            L=`Now that ${veto.used?'the veto was used':'the veto was not used'}, they count the votes they can rely on and agree to stay on the same page until Thursday.`;
+          }else if(c.ev&&(day==='Wednesday'||day==='Thursday-pre-eviction')){
             const ev=c.ev.evictedId,ml=mem.filter(m=>m!==ev),vs=ml.map(m=>c.ev.votes.find(v=>v.voterId===m)).filter(Boolean);
             const odd=vs.filter(v=>v.targetId!==ev);
-            if(al.memberIds.includes(ev))L.push(`Nobody in the group wants to be the one to vote out ${nm(s,ev)}, and the room goes quiet while they try to work out who is really safe.`);
-            else if(!odd.length)L.push(`They go over the vote one more time: every one of them is lined up to send ${nm(s,ev)} out, and they agree to say as little as possible before Thursday.`);
-            else L.push(`They try to line up on ${nm(s,ev)}, but ${nm(s,odd[0].voterId)} keeps hedging, and the others leave the meeting wondering whether the numbers are as solid as they sound.`);
+            if(al.memberIds.includes(ev))L=`Nobody in the group wants to be the one to vote out ${nm(s,ev)}, and the room goes quiet while they try to work out who is really safe.`;
+            else if(!odd.length)L=`They go over the vote one more time: every one of them is lined up to send ${nm(s,ev)} out, and they agree to say as little as possible before Thursday.`;
+            else L=`They try to line up on ${nm(s,ev)}, but ${nm(s,odd[0].voterId)} keeps hedging, and the others leave the meeting wondering whether the numbers are as solid as they sound.`;
           }
-          if(L.length){
+          if(L){
             const ids=mem.slice();
-            queue.unshift({bank:'allianceMeet',q:q0({names,name:al.name,line:L[0]}),ids,lo:feedLo,hi:feedHi,loc:rndOf(['Bedroom','Backyard — Patio','Storage Room','Bathroom'])});
+            queue.unshift({bank:'allianceMeet',q:q0({names,name:al.name,line:L}),ids,lo,hi,loc:rndOf(['Bedroom','Backyard — Patio','Storage Room','Bathroom'])});
           }
         }
         // a two-person alliance check-in keeps the alliance in view even when the house is small
@@ -576,7 +591,7 @@
     const weeks={};
     evs.forEach((e,i)=>{if(typeof e.week!=='number'||e.week<1)return;(weeks[e.week]=weeks[e.week]||[]).push(e);});
     const total=s.houseguests.length;
-    const goneBy=(e)=>{const g=new Set();for(const x of evs){if(x.type==='eviction'&&x.evictedId)g.add(x.evictedId);if(x.type==='swap'&&x.evictedId)g.add(x.evictedId);if(x.type==='self-eviction'&&x.selfEvictedId)g.add(x.selfEvictedId);if(x===e)break;}return g;};
+    const goneBy=(e)=>{const g=new Set();for(const x of evs){if(x.type==='eviction'&&x.evictedId)g.add(x.evictedId);if(x.type==='swap'&&x.evictedId)g.add(x.evictedId);if(x.type==='self-eviction'&&x.selfEvictedId)g.add(x.selfEvictedId);if(x.type==='battleback-return'&&x.winnerId)g.delete(x.winnerId);if(x===e)break;}return g;};
     const alsAt=(w)=>(s.feedAlliances||[]).concat(s.alliances||[]).filter(a=>a.active!==false&&(!a.formedWeek||w>=a.formedWeek));
     const why=(e)=>(st&&st.why&&e._wid&&st.why[e._wid])||null;
     const cut=(rs,n)=>{const seen=new Set(),o=[];(rs||[]).forEach(r=>{if(o.length<n&&!seen.has(r.k)){seen.add(r.k);o.push(r.t);}});return o;};

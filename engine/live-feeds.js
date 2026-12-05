@@ -3198,7 +3198,7 @@
     '{A} and {B} sort laundry and argue over whose shirt got shrunk.'
   ]);
   H('dance-party',[
-    ['{names} start an impromptu dance party {loc}, and the whole room joins in.','{A} puts on music {loc} and declares nobody is allowed to sit down, so {names} end up dancing together.'],
+    ['{names} start an impromptu dance party {loc}, and the whole room joins in.','{A} puts on music {loc} and declares nobody is allowed to sit down, so {rest} end up dancing together.'],
     ['{B} does a dramatic dance solo that gets the whole group laughing, and it goes on until everyone is out of breath.']
   ]);
   H('storytime',[
@@ -3831,7 +3831,7 @@
     ['{A} leaves the conversation without a clear commitment either way.']
   ],['{A} asks {B} once more whether the vote is settled, and {B} says it is.']);
   H('alliance-hoh',[
-    ['{A} meets with {names} of {ally} in the HOH room to talk through the nominations, saying {hn1} and {hn2} are the targets, and asking for any pushback.','{A} brings {ally} up to the HOH room to run the week\'s plan past them.'],
+    ['{A} meets with {rest} of {ally} in the HOH room to talk through the nominations, saying {hn1} and {hn2} are the targets, and asking for any pushback.','{A} brings {ally} up to the HOH room to run the week\'s plan past them.'],
     ['{B} says the group should expect everyone to campaign this week, and {A} agrees to stay quiet until the ceremony.']
   ]);
   H('target-whisper',[
@@ -3839,7 +3839,7 @@
     ['{B} says the time to move on {X} is when {X} is not in a position to fight back.']
   ]);
   H('curse-cam',[
-    ['{A} tells the cameras about the cost of the Pendant, saying the curse means {A.he} will be a third nominee every week it holds, and that the power is not worth the risk.','{A} says {A.he} regrets taking the Pendant, and that having a target on {A.his} back is the price.']
+    ['{A} tells the cameras about the curse that came with someone else taking the Pendant: {A.he} has to volunteer as a third nominee within three weeks, and {A.he} still does not know who is responsible.','{A} says {A.he} has been trying to act normal since learning about the curse, but knowing a nomination is coming sooner or later is wearing {A.him} down.']
   ]);
   H('hex-cam',[
     ['{A} tells the cameras about holding the Halting Hex on eviction day and how heavy the decision feels.']

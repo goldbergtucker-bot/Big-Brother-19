@@ -152,6 +152,7 @@
 
   /* ---------- week timeline: what has happened, and when the house learns it ---------- */
   function firstOf(evs,type,pred){return evs.find(e=>e.type===type&&(!pred||pred(e)))||null;}
+  const a_feed=a=>!!a.feed;
   function buildWeek(s,week,evs,allHistory){
     const std=e=>e.phase!=='double-eviction'&&e.phase!=='premiere';
     const W={week,evs};
@@ -252,7 +253,7 @@
     c.denToday=W.den&&(W.den.week===W.week)?W.den:null;
     c.treeWeek=W.week>=8&&W.week<=10;
     c.hohNoms=(W.noms?.hohNomineeIds||[]).map(hgById).filter(Boolean);
-    c.alliances=(s.alliances||[]).filter(a=>a.active!==false).map(a=>({a,members:(a.memberIds||[]).filter(id=>activeIds.includes(id)).map(hgById).filter(Boolean)})).filter(x=>x.members.length>=2);
+    c.alliances=(s.alliances||[]).concat(s.feedAlliances||[]).filter(a=>a.active!==false&&(!a.formedWeek||W.week>=a.formedWeek)).map(a=>({a,members:(a.memberIds||[]).filter(id=>activeIds.includes(id)).map(hgById).filter(Boolean)})).filter(x=>x.members.length>=3||(x.members.length>=2&&!a_feed(x.a)));
     return c;
   }
 
@@ -3057,13 +3058,14 @@
   const TAIL_LEAD=['Later in the conversation, ','Before they part, ','As the talk wanders, ','Eventually the subject changes, and ','Then, ','Afterward, '];
   const AUD_LINES=[['{aud} wander over and join in before the group breaks up.','{aud} wanders over and joins in before it breaks up.'],['{aud} drift in partway through and add their own two cents.','{aud} drifts in partway through and adds an opinion.'],['{aud} are within earshot for most of it and chime in now and then.','{aud} is within earshot for most of it and chimes in now and then.'],['The conversation widens when {aud} sit down and weigh in.','The conversation widens when {aud} sits down and weighs in.'],['{aud} get pulled into the talk before it ends.','{aud} gets pulled into the talk before it ends.'],['{aud} join in toward the end and push the conversation in a different direction.','{aud} joins in toward the end and pushes the conversation in a different direction.']];
   // Real conversations rarely stay at exactly two people: bystanders who get along with both are drawn in.
-  const WIDEN={strategy:.3,gossip:.28,drama:.22,social:.3,fun:.3,react:.28,personal:.1,emotional:.08,alliance:0,flirt:0,cam:0};
+  const WIDEN={strategy:.7,gossip:.62,drama:.5,social:.72,fun:.72,react:.58,personal:.1,emotional:.08,alliance:0,flirt:0,cam:0};
   function widen(c,hit){
     const {sc,P}=hit;
     if(sc.hlOnly||sc.noAudience||sc.pair==='solo'||P.C||!P.B||(P.list&&P.list.length!==2))return;
     if((hit.r.chainedInfo||[]).length)return;
     if(!chance(WIDEN[sc.kind]||0))return;
-    const n=wpick([1,2],k=>[.75,.25][k-1]);
+    const cls=drawClass(c,true);const tgt=cls[2]+Math.floor(Math.random()*(cls[3]-cls[2]+1));
+    const n=Math.max(1,Math.min(tgt-2,c.count-2));
     const more=audienceFor(c,P,sc,n,c._U);
     if(more.length)hit.P.list=[P.A,P.B,...more];
   }
@@ -3879,41 +3881,52 @@
   ]);
 
   /* ---------- the daily schedule (BBT) ---------- */
-  const W0={social:3,fun:2,gossip:2,strategy:2,emotional:1.7,alliance:1,flirt:1.5,cam:.8,drama:1,personal:4.8,react:0};
+  const W0={social:3,fun:2,gossip:2,strategy:2,emotional:1.7,alliance:2.6,flirt:1.5,cam:.8,drama:1,personal:4.8,react:0};
   const DAYCFG={
     // Thursday night: the live eviction and the HOH competition are over; the feeds come back late in the evening.
-    'Thursday':{start:T(21,25),end:T(27,0),n:[13,17],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.7,alliance:1.2,flirt:1.5,cam:.8,drama:.7,personal:5.2},
+    'Thursday':{start:T(21,25),end:T(27,0),n:[13,17],w:{social:3,fun:2,gossip:2,strategy:1.5,emotional:1.7,alliance:3.12,flirt:1.5,cam:.8,drama:.7,personal:5.2},
       fixed:[[T(21,40),['hoh-celebrates']],[T(22,0),['prev-evict-react']],[T(22,25),['new-hoh-reaction']],[T(22,50),['entry-newbie','returnee-back']],[T(23,15),['bracelet-chat','hex-aftermath']],[T(23,40),['vote-confront','vote-thanks']],[T(24,5),['returnee-cam','firstpress-cam']],[T(24,30),['hoh-safe-friend']],[T(25,0),['alliance-hoh']],[T(25,40),['hoh-cam-pre']]],
       downs:[[T(18,30),T(21,20),'Head of Household Competition']]},
     // Friday: Den / Tree reveals and Temptation Competition (weeks 5-7) in the afternoon, nominations at night.
-    'Friday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:1.1,alliance:1.2,fun:1,flirt:1.5,personal:3.8},
+    'Friday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:2,emotional:2,cam:1.1,alliance:3.12,fun:1,flirt:1.5,personal:3.8},
       fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,25),['hoh-room-plan']],[T(10,40),['den-cam']],[T(10,55),['curse-cam']],[T(11,10),['tree-cam']],[T(11,25),['pre-noms-worry']],[T(11,50),['temp-optin-debate']],[T(12,40),['noms-speculate']],[T(13,35),['temp-optin-call']],[T(17,5),['temp-react']],[T(17,30),['cam-temp']],[T(17,55),['temp-hoh-plan']],[T(20,40),['hoh-explains','nominee-blowup']],[T(21,0),['nominee-reacts']],[T(21,25),['cam-hoh-post']],[T(21,50),['self-evict-react']],[T(22,20),['cam-nominee']],[T(22,45),['nominees-together']],[T(23,30),['alliance-protect']],[T(24,15),['alliance-hoh-friction']]],
       downs:[[T(14,10),T(16,40),'Temptation Competition','tempcomp'],[T(19,35),T(20,15),'Nomination Ceremony']]},
     // Saturday: Veto players are drawn in the afternoon; the Veto competition is played at night.
-    'Saturday':{start:T(10,5),end:T(27,0),n:[26,32],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:.8,alliance:1,flirt:1.5,drama:1,personal:5.2},
+    'Saturday':{start:T(10,5),end:T(27,0),n:[26,32],w:{social:3,strategy:2.5,fun:2,gossip:2,emotional:1.5,cam:.8,alliance:2.6,flirt:1.5,drama:1,personal:5.2},
       fixed:[[T(10,10),['wake-up-chaos','breakfast']],[T(10,50),['veto-day-morning']],[T(12,0),['house-nom-reaction']],[T(15,50),['veto-pre']],[T(16,40),['veto-day-ready']],[T(22,25),['pov-cam']],[T(22,50),['nominee-asks-pov']],[T(23,40),['pov-hoh-negotiate']]],
       downs:[[T(15,0),T(15,30),'Power of Veto Player Selection'],[T(19,30),T(22,0),'Power of Veto Competition','pov']]},
-    'Sunday':{start:T(10,20),end:T(27,0),n:[24,30],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1.5,personal:5.7},
+    'Sunday':{start:T(10,20),end:T(27,0),n:[24,30],w:{strategy:2.5,social:2.5,gossip:2,emotional:1.5,drama:1.5,alliance:3.9,cam:.8,flirt:1.5,fun:1.5,personal:5.7},
       fixed:[[T(10,24),['sunday-brunch','wake-up-chaos','breakfast']],[T(11,10),['nominee-asks-pov']],[T(12,40),['pov-hoh-negotiate']],[T(15,0),['pov-cam']],[T(17,45),['campaign-early']],[T(19,30),['alliance-meet']],[T(21,0),['nominees-together']]]},
-    'Monday':{start:T(10,0),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+    'Monday':{start:T(10,0),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:3.9,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,35),['nominee-asks-pov']],[T(11,55),['pov-cam']],[T(16,10),['post-ceremony']],[T(16,45),['repl-reacts']],[T(17,50),['campaign-early']],[T(20,10),['alliance-meet']]],
       downs:[[T(14,30),T(15,35),'Veto Ceremony']]},
-    'Tuesday':{start:T(10,15),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+    'Tuesday':{start:T(10,15),end:T(27,0),n:[24,30],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:1.5,alliance:3.9,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(10,19),['wake-up-chaos','breakfast']],[T(11,10),['campaign-vote']],[T(14,0),['vote-count']],[T(17,30),['campaign-vote']],[T(20,0),['alliance-meet']]]},
-    'Wednesday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:1.5,cam:.8,flirt:1.5,fun:1,personal:4.3},
+    'Wednesday':{start:T(10,0),end:T(27,0),n:[26,32],w:{strategy:3,social:2,gossip:2,drama:1.5,emotional:2,alliance:3.9,cam:.8,flirt:1.5,fun:1,personal:4.3},
       fixed:[[T(10,4),['wake-up-chaos','breakfast']],[T(10,50),['campaign-vote']],[T(13,30),['vote-count']],[T(16,0),['vote-intent']],[T(19,0),['campaign-vote']]]},
-    'Thursday-pre-eviction':{start:T(9,50),end:T(16,40),n:[18,22],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:1.1,alliance:1.5,drama:1,flirt:1,fun:1,personal:3.4},
+    'Thursday-pre-eviction':{start:T(9,50),end:T(16,40),n:[18,22],w:{strategy:3,social:2,emotional:2,gossip:1.5,cam:1.1,alliance:3.9,drama:1,flirt:1,fun:1,personal:3.4},
       fixed:[[T(9,54),['wake-up-chaos','breakfast']],[T(10,30),['campaign-vote']],[T(11,0),['vote-intent']],[T(11,30),['cam-eviction-nerves']],[T(12,0),['hex-cam']],[T(12,40),['vote-count']],[T(14,15),['eviction-eve-chatter']]],
       downs:[[T(16,50),T(18,0),'Live Eviction']]}
   };
   function inDown(cfg,m){return (cfg.downs||[]).some(d=>m>=d[0]-4&&m<=d[1]+2);}
   const kindOut=sc=>sc.kind==='cam'?'cam-talk':sc.kind;
-  const CAP3=['campaign-vote','nominee-asks-pov','pov-cam','vote-count','vote-intent','campaign-early','alliance-meet','nominee-reacts','hoh-explains'];
+  const CAP3=['alliance-hang','alliance-big-meeting','bloc-meeting','campaign-vote','nominee-asks-pov','pov-cam','vote-count','vote-intent','campaign-early','alliance-meet','nominee-reacts','hoh-explains'];
   // How many people are in a feed entry: a real mix of private talks, small groups and whole-house moments.
-  const SIZE_CLASSES=[[2,.45,2,2],[3,.46,3,4],[5,.07,5,7],[8,.02,8,13]];
-  const PAIR_FIXED_SHARE_GROUP=.3;
+  // Group sizes follow the real feeds: mostly pairs and trios, regular foursomes, some 5-6 person
+  // circles and an occasional "most of the house" moment. As the house shrinks, groups shrink with it.
+  function sizeClassesFor(n){
+    const big=Math.max(5,Math.ceil(n*.65));
+    let spec;
+    if(n>=14)spec=[[.27,2,2],[.25,3,3],[.18,4,4],[.10,5,5],[.07,6,6],[.06,7,Math.max(7,big-1)],[.07,big,n]];
+    else if(n>=10)spec=[[.33,2,2],[.27,3,3],[.19,4,4],[.11,5,5],[.05,6,Math.max(6,big-1)],[.05,big,n]];
+    else if(n>=7)spec=[[.40,2,2],[.31,3,3],[.17,4,4],[.07,5,5],[.05,big,n]];
+    else spec=[[.52,2,2],[.33,3,3],[.15,4,Math.min(4,n)]];
+    const out=[];spec.forEach((x,i)=>{if(x[1]<=n&&x[2]>=x[1]&&!(i>0&&x[1]<=out[out.length-1][3]))out.push([i,x[0],x[1],Math.min(x[2],n)]);});
+    return out;
+  }
+  const PAIR_FIXED_SHARE_GROUP=.4;
   const overlaps=(sc,cls)=>{const [a,b]=sizeOf(sc);return a<=cls[3]&&b>=cls[2];};
-  function drawClass(c,noPair){const ok=SIZE_CLASSES.filter(k=>k[2]<=c.count&&!(noPair&&k[2]<3));return wpick(ok,k=>k[1]);}
+  function drawClass(c,noPair){const ok=sizeClassesFor(c.count).filter(k=>!(noPair&&k[2]<3));return wpick(ok,k=>k[1]);}
 
   function placeScene(c,candidates,U,W){
     const pool=candidates.filter(sc=>ready(c,sc)&&!(W.dayUsed&&W.dayUsed[sc.id])&&(W.used[sc.id]||0)<(CAP3.includes(sc.family)?3:2));
@@ -3990,11 +4003,11 @@
       const cats=Object.keys(w).filter(k=>w[k]>0&&!(prevCats.length>=2&&prevCats[0]===k&&prevCats[1]===k));
       const order=[];let rest=cats.slice();
       const supply={};
-      SCENES.forEach(x=>{if(!reserved.has(x.family)&&(x.kind==='cam'||overlaps(x,cls))&&!W.dayUsed[x.id]&&ready(c,x))supply[x.kind]=(supply[x.kind]||0)+1;});
-      while(rest.length){const k=wpick(rest,x=>w[x]*Math.min(1,(supply[x]||0)/6)*(late(c)&&(x==='emotional'||x==='personal')?1.6:1)+1e-4);order.push(k);rest=rest.filter(x=>x!==k);}
+      SCENES.forEach(x=>{if(!reserved.has(x.family)&&(x.kind==='cam'||x.kind==='alliance'||overlaps(x,cls))&&!W.dayUsed[x.id]&&ready(c,x))supply[x.kind]=(supply[x.kind]||0)+1;});
+      while(rest.length){const k=wpick(rest,x=>w[x]*Math.min(1,(supply[x]||0)/(x==='alliance'?2:6))*(late(c)&&(x==='emotional'||x==='personal')?1.6:1)+1e-4);order.push(k);rest=rest.filter(x=>x!==k);}
       for(const filterSize of [true,false]){
         for(const k of order){
-          const pool=SCENES.filter(x=>x.kind===k&&!reserved.has(x.family)&&(!filterSize||k==='cam'||overlaps(x,cls)));
+          const pool=SCENES.filter(x=>x.kind===k&&!reserved.has(x.family)&&(!filterSize||k==='cam'||k==='alliance'||overlaps(x,cls)));
           const hit=placeScene(c,pool,U,W);
           if(hit){put(minute,hit,c);prevCats=[hit.sc.kind,...prevCats].slice(0,2);return true;}
         }

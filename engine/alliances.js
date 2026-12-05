@@ -28,7 +28,7 @@
     return m;
   }
   function form(s){
-    s.feedAlliances=[];
+    s.feedAlliances=[];s.__culture=null;
     const ids=s.houseguests.filter(h=>h.active&&h.slot!==17).map(h=>h.id);
     if(ids.length<8)return;
     const names=shuffle(NAMES);let ni=0;

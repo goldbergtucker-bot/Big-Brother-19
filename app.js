@@ -649,7 +649,6 @@
     relationshipsGrid.innerHTML=`<div class="relationship-editor"><div class="relationship-pair-preview"><div class="relationship-person">${portrait(a,"relationship-portrait")}<strong>${esc(name(a))}</strong></div><div class="relationship-connector">↔</div><div class="relationship-person">${portrait(b,"relationship-portrait")}<strong>${esc(name(b))}</strong></div></div><div class="relationship-selects"><label>Houseguest A<select data-rel-a>${teamOptions()}</select></label><label>Houseguest B<select data-rel-b>${teamOptions()}</select></label></div><label class="relationship-type-field">Relationship Type<select data-rel-type>${typeOptions}</select></label><label class="relationship-check"><input type="checkbox" data-rel-both checked> Apply values to both directions</label><div class="relationship-sliders">${REL_KEYS.map(k=>`<label><span>${REL_LABELS[k]} <b data-rel-value="${k}">${r[k]}</b></span><input type="range" min="0" max="100" value="${r[k]}" data-rel-key="${k}"></label>`).join("")}</div><p class="relationship-help">Choose a relationship type such as Showmance, Bromance, Best Friends or Rivalry, then fine-tune the six relationship ratings. The type is saved with the relationship and can influence how the relationship is presented.</p></div>`;
     const aSel=relationshipsGrid.querySelector('[data-rel-a]'),bSel=relationshipsGrid.querySelector('[data-rel-b]');
     aSel.value=currentA;bSel.value=currentB;
-    if(state.settings?.mode==="story"){relationshipsGrid.insertAdjacentHTML("beforeend",`<label class="rel-note">Shared history (Story Mode uses this in the ledger and narration)<textarea data-rel-note placeholder="e.g. They were roommates for two years and had a falling out over money.">${esc(r.note||"")}</textarea></label>`);}
   }
   function setRelationshipType(a,b,type,both){
     const r=ensureRelationship(a,b);r.type=type;
@@ -828,6 +827,5 @@
     const saved=Number(localStorage.getItem(REVEAL_KEY));
     if(history.length){pointer=Number.isFinite(saved)?saved:-1;setupView.classList.add("hidden");seasonView.classList.remove("hidden");updateSeasonUI();}
   }catch(e){console.warn(e)}}
-  relationshipsGrid?.addEventListener("input",e=>{if(!e.target.matches("[data-rel-note]"))return;const a=relationshipsGrid.dataset.a,b=relationshipsGrid.dataset.b;const v=e.target.value.trim();ensureRelationship(a,b).note=v;ensureRelationship(b,a).note=v;state.season.relationshipsCustomized=true;});
   wireModePanel();refreshSetup();resume();
 })();
